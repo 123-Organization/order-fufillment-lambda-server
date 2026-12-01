@@ -1,7 +1,7 @@
 const axios = require('axios');
 const finerworksService = require('../helpers/finerworks-service');
 const { sendApiError } = require('../helpers/api-error');
-const { getBigcartelConnection, BIGCARTEL_API_BASE } = require('./bigcartel-auth');
+const { getBigcartelConnection, BIGCARTEL_API_BASE, BIGCARTEL_USER_AGENT } = require('./bigcartel-auth');
 const debug = require('debug');
 const log = debug('app:bigcartelOrders');
 
@@ -56,6 +56,16 @@ function normalizeOptionNameForSku(optionName) {
   return String(optionName).toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
+/** Final SKU for one Big Cartel product option. A product with a single option (Big Cartel
+ * gives every product at least one, usually named "Default") has no real variants, so its SKU
+ * is the description's base SKU as-is; only multi-option products get the option name appended.
+ * Shared by order line-item resolution and product sync so both derive identical SKUs. */
+function buildOptionSku(baseSku, optionName, optionCount) {
+  if (!baseSku) return null;
+  if (!optionName || !(optionCount > 1)) return baseSku;
+  return `${baseSku}${normalizeOptionNameForSku(optionName)}`;
+}
+
 /**
  * Resolves a usable SKU for each Big Cartel order line item by fetching each distinct
  * product's description and applying the SKU:-marker + variant-name convention above.
@@ -69,6 +79,7 @@ async function resolveLineItemSkus({ accessToken, accountId, lineItems }) {
 
   const productIds = [...new Set(lineItems.map((li) => li?.product_id).filter(Boolean).map(String))];
   const baseSkuByProductId = new Map();
+  const optionCountByProductId = new Map();
 
   await Promise.all(
     productIds.map(async (productId) => {
@@ -81,6 +92,8 @@ async function resolveLineItemSkus({ accessToken, accountId, lineItems }) {
         if (r.status >= 200 && r.status < 300) {
           const product = flattenJsonApiResource(r.data?.data);
           baseSkuByProductId.set(productId, extractSkuFromDescription(product?.description));
+          const optionRefs = r.data?.data?.relationships?.options?.data;
+          optionCountByProductId.set(productId, Array.isArray(optionRefs) ? optionRefs.length : 0);
         } else {
           baseSkuByProductId.set(productId, null);
         }
@@ -93,8 +106,9 @@ async function resolveLineItemSkus({ accessToken, accountId, lineItems }) {
   return lineItems.map((li) => {
     const baseSku = li?.product_id ? baseSkuByProductId.get(String(li.product_id)) : null;
     if (!baseSku) return { ...li, sku: null };
-    const variantSuffix = li?.product_option_id ? normalizeOptionNameForSku(li?.product_option_name) : '';
-    return { ...li, sku: `${baseSku}${variantSuffix}` };
+    const optionName = li?.product_option_id ? li?.product_option_name : null;
+    const optionCount = optionCountByProductId.get(String(li.product_id)) || 0;
+    return { ...li, sku: buildOptionSku(baseSku, optionName, optionCount) };
   });
 }
 
@@ -164,6 +178,7 @@ async function bigcartelApiCall({ method, path, accessToken, params = {}, body =
     headers: {
       Authorization: `Bearer ${accessToken}`,
       Accept: 'application/vnd.api+json',
+      'User-Agent': BIGCARTEL_USER_AGENT,
       ...(body ? { 'Content-Type': 'application/vnd.api+json' } : {}),
     },
     timeout: 60000,
@@ -415,5 +430,6 @@ module.exports = {
   flattenJsonApiCollection,
   summarizeBigcartelHttpError,
   extractSkuFromDescription,
+  buildOptionSku,
   resolveLineItemSkus,
 };

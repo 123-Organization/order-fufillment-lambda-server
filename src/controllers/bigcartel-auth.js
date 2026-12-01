@@ -23,6 +23,10 @@ require('dotenv').config();
 const BIGCARTEL_AUTHORIZE_BASE = process.env.BIGCARTEL_AUTHORIZE_BASE || 'https://my.bigcartel.com';
 const BIGCARTEL_API_BASE = process.env.BIGCARTEL_API_BASE || 'https://api.bigcartel.com';
 
+/** Big Cartel rejects requests (400) without a User-Agent naming the app, its version and a
+ * contact URL/email, e.g. "Example Inc/1.0 (http://example.com/contact/)" — developers.bigcartel.com/api/v1. */
+const BIGCARTEL_USER_AGENT = process.env.BIGCARTEL_USER_AGENT || 'FinerWorks OFA/1.0 (https://finerworks.com)';
+
 const getBigcartelClientId = () => process.env.BIGCARTEL_CLIENT_ID;
 const getBigcartelClientSecret = () => process.env.BIGCARTEL_CLIENT_SECRET;
 const getInstallCtxSecret = () => process.env.BIGCARTEL_INSTALL_CTX_SECRET || getBigcartelClientSecret();
@@ -217,7 +221,7 @@ const handleBigcartelAuthCallback = async (req, res) => {
           redirect_uri: redirectUri,
           grant_type: 'authorization_code',
         },
-        { headers: { 'Content-Type': 'application/json' }, timeout: 20000 }
+        { headers: { 'Content-Type': 'application/json', 'User-Agent': BIGCARTEL_USER_AGENT }, timeout: 20000 }
       );
     } catch (tokenErr) {
       const tokenErrData = tokenErr?.response?.data;
@@ -242,7 +246,7 @@ const handleBigcartelAuthCallback = async (req, res) => {
     let accountInfo = null;
     try {
       const accountResp = await axios.get(`${BIGCARTEL_API_BASE}/v1/accounts/${account_id}`, {
-        headers: { Authorization: `Bearer ${access_token}`, Accept: 'application/vnd.api+json' },
+        headers: { Authorization: `Bearer ${access_token}`, Accept: 'application/vnd.api+json', 'User-Agent': BIGCARTEL_USER_AGENT },
         timeout: 20000,
       });
       accountInfo = accountResp?.data?.data?.attributes || null;
@@ -311,7 +315,7 @@ const handleBigcartelDisconnect = async (req, res) => {
       try {
         const basicAuth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
         await axios.post(`${BIGCARTEL_API_BASE}/oauth/deauthorize/${conn.account_id}`, null, {
-          headers: { Authorization: `Basic ${basicAuth}` },
+          headers: { Authorization: `Basic ${basicAuth}`, 'User-Agent': BIGCARTEL_USER_AGENT },
           timeout: 20000,
         });
       } catch (revokeErr) {
@@ -364,4 +368,5 @@ module.exports = {
   getBigcartelClientSecret,
   BIGCARTEL_API_BASE,
   BIGCARTEL_AUTHORIZE_BASE,
+  BIGCARTEL_USER_AGENT,
 };

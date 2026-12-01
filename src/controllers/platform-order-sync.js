@@ -1660,13 +1660,16 @@ exports.bigcartelOrderWebhook = async (req, res) => {
     }
     const trimmedKey = String(account_key).trim();
 
-    const eventType = payload?.event || payload?.type || null;
+    // Big Cartel's documented envelope is {account_id, type, payload: <order>}; the older
+    // data.id / event shapes are still read as a fallback.
+    const eventType = payload?.type || payload?.event || null;
     if (eventType && !String(eventType).startsWith('order.')) {
       return res.status(200).json({ success: true, ignored: true, message: `Unsupported Big Cartel webhook event: ${eventType}` });
     }
-    const orderId = payload?.data?.id || payload?.data?.order_id || payload?.order_id || null;
+    const orderId =
+      payload?.payload?.id || payload?.payload?.data?.id || payload?.data?.id || payload?.data?.order_id || payload?.order_id || null;
     if (!orderId) {
-      return sendApiError(res, 400, 'Missing Big Cartel order id in webhook payload (data.id)');
+      return sendApiError(res, 400, 'Missing Big Cartel order id in webhook payload (payload.id)');
     }
 
     const getInformation = await finerworksService.GET_INFO({ account_key: trimmedKey });
@@ -1817,5 +1820,84 @@ exports.bigcartelOrderWebhook = async (req, res) => {
     console.error(errorJson);
     log('Formatted error in bigcartelOrderWebhook: %s', errorJson);
     return sendApiError(res, err);
+  }
+};
+
+/**
+ * Single Big Cartel webhook endpoint: POST /webhooks/bigcartel?account_key=...
+ *
+ * Big Cartel sends every event for an app to the one `webhook_url` set in the app's settings on
+ * the developer dashboard (developers.bigcartel.com/api/v1, Webhooks), as
+ * {account_id, type, payload}, signed with X-Webhook-Signature. This verifies the signature and
+ * routes by `type`: order.* -> bigcartelOrderWebhook, product.* -> product linking
+ * (bigcartel-products.js), everything else is acknowledged with 200 so Big Cartel doesn't retry.
+ *
+ * account_key: Big Cartel identifies the shop only by `account_id`, and there is no
+ * account_id -> account_key lookup yet, so account_key is read from the query string. Events
+ * arriving without one are acknowledged and logged, not processed.
+ */
+exports.bigcartelWebhook = async (req, res) => {
+  try {
+    const rawBody = Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8') : '';
+    if (!verifyBigcartelWebhookSignature(rawBody, getBigcartelSignatureHeader(req))) {
+      return sendApiError(res, 401, 'Invalid Big Cartel webhook signature');
+    }
+    const eventType = String(req.body?.type || req.body?.event || '');
+    const bigcartelAccountId = req.body?.account_id != null ? String(req.body.account_id) : null;
+    const account_key = req.query?.account_key || req.query?.accountKey || null;
+    log('Big Cartel webhook received type=%s account_id=%s', eventType, bigcartelAccountId);
+
+    if (!account_key) {
+      console.warn(JSON.stringify({
+        level: 'WARN',
+        platform: 'bigcartel',
+        function: 'bigcartelWebhook',
+        message: 'Big Cartel webhook has no account_key; cannot map Big Cartel account_id to a FinerWorks account',
+        eventType,
+        bigcartelAccountId,
+        timestamp: new Date().toISOString(),
+      }));
+      return res.status(200).json({ success: true, ignored: true, message: 'No account_key on webhook URL', eventType, bigcartelAccountId });
+    }
+    const { valid, error } = validateAccountKey(account_key);
+    if (!valid) return sendApiError(res, 400, error.message);
+
+    if (eventType.startsWith('order.')) {
+      return exports.bigcartelOrderWebhook(req, res);
+    }
+    if (eventType.startsWith('product.')) {
+      const { handleBigcartelProductWebhookEvent } = require('./bigcartel-products');
+      const { status, body } = await handleBigcartelProductWebhookEvent({
+        eventType,
+        bigcartelAccountId,
+        payload: req.body?.payload,
+        account_key: String(account_key).trim(),
+      });
+      console.log(JSON.stringify({
+        level: status >= 400 ? 'ERROR' : 'INFO',
+        platform: 'bigcartel',
+        function: 'bigcartelWebhook',
+        operation: 'Big Cartel product webhook processed',
+        account_key: String(account_key).trim(),
+        eventType,
+        result: body,
+        timestamp: new Date().toISOString(),
+      }));
+      return res.status(status).json(body);
+    }
+    return res.status(200).json({ success: true, ignored: true, message: `Unhandled Big Cartel webhook event: ${eventType || 'unknown'}` });
+  } catch (err) {
+    console.error(JSON.stringify({
+      level: 'ERROR',
+      platform: 'bigcartel',
+      source: err?.response ? 'bigcartel_api' : 'lambda',
+      function: 'bigcartelWebhook',
+      account_key: req.query?.account_key || 'unknown',
+      httpStatus: err?.response?.status || err?.status || null,
+      message: `Big Cartel webhook failed: ${err?.message || 'Unknown error'}`,
+      detail: err?.data || summarizeBigcartelHttpError(err),
+      timestamp: new Date().toISOString(),
+    }));
+    return sendApiError(res, err?.status || 500, err?.message || 'Unknown error', err?.data);
   }
 };
