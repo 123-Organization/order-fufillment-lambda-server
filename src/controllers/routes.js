@@ -22,13 +22,16 @@ const { getWixOrders, getWixOrderByNumber, fulfillWixOrderWithTrackingInfo } = r
 const { getSquarespaceOrders, getSquarespaceOrderByNumber, validateSquarespaceAccessToken, fulfillSquareSpaceOrderWithTrackingInfo } = require('./squarespace-orders');
 const { getShopifyOrders, getShopifyOrderByName, fulfillShopifyOrder, updateOrderReferenceNumbers, updateOrderFulfillmentStatus, syncShopifyProducts, createShopifyCarrierService, listShopifyCarrierServices, deleteShopifyCarrierService, shopifyCarrierServiceCallback, registerShopifyWebhook, registerShopifyOrderCreateWebhook, listShopifyWebhooks, deleteShopifyWebhookById, shopifyProductDeleteWebhook, shopifyOrdersCreateWebhook, createUsCanadaShippingProfile } = require('./shopify-orders');
 const { syncSquarespaceProducts } = require('./squarespace-products');
-const { setPlatformOrderSync, squarespaceOrderCreateWebhook, squareOrderCreateWebhook, tiktokOrderStatusChangeWebhook } = require('./platform-order-sync');
+const { setPlatformOrderSync, squarespaceOrderCreateWebhook, squareOrderCreateWebhook, tiktokOrderStatusChangeWebhook, bigcartelOrderWebhook, bigcartelWebhook } = require('./platform-order-sync');
 const { connectShippo, getShippoStatus } = require('./shippo-auth');
 const { fetchShippoOrders } = require('./shippo-orders');
 const { handleBigcommerceAuthStart, handleBigcommerceAuthCallback, handleBigcommerceLoadCallback, handleBigcommerceUninstallCallback, handleBigcommerceDisconnect } = require('./bigcommerce-auth');
 const { handleTiktokAuthStart, handleTiktokAuthCallback, refreshTiktokToken, handleTiktokDisconnect } = require('./tiktok-auth');
 const { syncTiktokProducts } = require('./tiktok-products');
 const { getTiktokOrders, getTiktokOrderById, fulfillTiktokOrderWithTrackingInfo } = require('./tiktok-orders');
+const { handleBigcartelAuthStart, handleBigcartelAuthCallback, handleBigcartelDisconnect } = require('./bigcartel-auth');
+const { getBigcartelOrders, getBigcartelOrderById, fulfillBigcartelOrderWithTrackingInfo } = require('./bigcartel-orders');
+const { syncBigcartelProducts } = require('./bigcartel-products');
 const { handleEbayAuthStart, handleEbayAuthCallback, refreshEbayToken, handleEbayDisconnect } = require('./ebay-auth');
 const { syncEbayProducts } = require('./ebay-products');
 const { getEbayOrders, getEbayOrderById, fulfillEbayOrderWithTrackingInfo, syncEbayOrders } = require('./ebay-orders');
@@ -168,12 +171,22 @@ app.post('/ebay/order-by-id', asyncHandler(getEbayOrderById));
 app.post('/ebay/fulfill-order', asyncHandler(fulfillEbayOrderWithTrackingInfo));
 app.post('/ebay/sync-orders', asyncHandler(syncEbayOrders));
 
+app.get('/bigcartel/auth', asyncHandler(handleBigcartelAuthStart));
+app.get('/bigcartel/callback', asyncHandler(handleBigcartelAuthCallback));
+app.post('/bigcartel/disconnect', asyncHandler(handleBigcartelDisconnect));
+app.post('/bigcartel/orders', asyncHandler(getBigcartelOrders));
+app.post('/bigcartel/order-by-id', asyncHandler(getBigcartelOrderById));
+app.post('/bigcartel/fulfill-order', asyncHandler(fulfillBigcartelOrderWithTrackingInfo));
+app.post('/bigcartel/sync-products', asyncHandler(syncBigcartelProducts));
+
 // Shopify webhooks (called by Shopify)
 app.post('/webhooks/product-delete', asyncHandler(shopifyProductDeleteWebhook));
 app.post('/webhooks/orders-create', asyncHandler(shopifyOrdersCreateWebhook));
 app.post('/webhooks/squarespace/order-create', asyncHandler(squarespaceOrderCreateWebhook));
 app.post('/webhooks/square/order-create', asyncHandler(squareOrderCreateWebhook));
 app.post('/webhooks/tiktok/order-status-change', asyncHandler(tiktokOrderStatusChangeWebhook));
+app.post('/webhooks/bigcartel/order-event', asyncHandler(bigcartelOrderWebhook));
+app.post('/webhooks/bigcartel', asyncHandler(bigcartelWebhook));
 // eBay: one endpoint for the ownership challenge (GET) and every signed notification (POST) —
 // marketplace account deletion + order notifications.
 app.get('/webhooks/ebay/notification', asyncHandler(ebayNotificationChallenge));
