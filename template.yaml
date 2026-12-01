@@ -956,6 +956,28 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/webhooks/tiktok/order-status-change"
+        EbayOrderPollSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Input: '{"ebayOrderPoll": true}'
+  OrderFullFillmentServerLessDevServerMarketplaces:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: OrderFullFillmentServerLessDevServerMarketplaces
+      Handler: lambda.handler
+      Role: !GetAtt MyLambdaExecutionRole.Arn
+      Runtime: nodejs22.x
+      CodeUri: .
+      MemorySize: 3008
+      Timeout: 900
+      Environment:
+        Variables:
+          DEBUG: app*
+          SHIPPO_MODE: live
+          EBAY_ACCOUNTS_TABLE_NAME: !Ref EbayAccountsTable
+          EBAY_ACCOUNTS_ACCOUNT_KEY_GSI: account-key
+      Events:
         BigcartelAuthStart:
           Type: Api
           Properties:
@@ -1064,8 +1086,3 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/webhooks/ebay/notification"
-        EbayOrderPollSchedule:
-          Type: Schedule
-          Properties:
-            Schedule: rate(15 minutes)
-            Input: '{"ebayOrderPoll": true}'

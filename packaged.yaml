@@ -147,7 +147,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/b3cca2ff25535dc450701e4da026f4d2
+      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -485,7 +485,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/b3cca2ff25535dc450701e4da026f4d2
+      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -824,7 +824,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/b3cca2ff25535dc450701e4da026f4d2
+      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -1022,6 +1022,83 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/webhooks/tiktok/order-status-change
+        EbayOrderPollSchedule:
+          Type: Schedule
+          Properties:
+            Schedule: rate(15 minutes)
+            Input: '{"ebayOrderPoll": true}'
+    Metadata:
+      SamResourceId: OrderFullFillmentServerLessDevServerAgainNew
+  OrderFullFillmentServerLessDevServerMarketplaces:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: OrderFullFillmentServerLessDevServerMarketplaces
+      Handler: lambda.handler
+      Role:
+        Fn::GetAtt:
+        - MyLambdaExecutionRole
+        - Arn
+      Runtime: nodejs22.x
+      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
+      MemorySize: 3008
+      Timeout: 900
+      Environment:
+        Variables:
+          DEBUG: app*
+          SHIPPO_MODE: live
+          EBAY_ACCOUNTS_TABLE_NAME:
+            Ref: EbayAccountsTable
+          EBAY_ACCOUNTS_ACCOUNT_KEY_GSI: account-key
+      Events:
+        BigcartelAuthStart:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/bigcartel/auth
+        BigcartelAuthCallback:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/bigcartel/callback
+        BigcartelDisconnect:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcartel/disconnect
+        BigcartelOrders:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcartel/orders
+        BigcartelOrderById:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcartel/order-by-id
+        BigcartelFulfillOrder:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcartel/fulfill-order
+        BigcartelOrderWebhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/webhooks/bigcartel/order-event
         EbayAuthStart:
           Type: Api
           Properties:
@@ -1099,10 +1176,5 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/webhooks/ebay/notification
-        EbayOrderPollSchedule:
-          Type: Schedule
-          Properties:
-            Schedule: rate(15 minutes)
-            Input: '{"ebayOrderPoll": true}'
     Metadata:
-      SamResourceId: OrderFullFillmentServerLessDevServerAgainNew
+      SamResourceId: OrderFullFillmentServerLessDevServerMarketplaces
