@@ -104,6 +104,24 @@ async function verifyEbayNotificationSignature(rawBody, parsedBody, signatureHea
   return { valid: false, reason: 'signature mismatch' };
 }
 
+/**
+ * eBay refuses destinations/subscriptions ("Please provide configurations required for
+ * notifications") until the app has a notification config with an alert email. Set it once
+ * from EBAY_NOTIFICATION_ALERT_EMAIL. App token.
+ */
+async function ensureEbayNotificationConfig(appToken) {
+  const current = await ebayApiCall({ method: 'GET', path: `${NOTIFICATION_BASE}/config`, accessToken: appToken });
+  if (isOk(current) && current.data?.alertEmail) return;
+  const alertEmail = String(process.env.EBAY_NOTIFICATION_ALERT_EMAIL || '').trim();
+  if (!alertEmail) {
+    const err = new Error('EBAY_NOTIFICATION_ALERT_EMAIL is not configured (eBay requires an alert email before notifications can be enabled).');
+    err.status = 500;
+    throw err;
+  }
+  const r = await ebayApiCall({ method: 'PUT', path: `${NOTIFICATION_BASE}/config`, accessToken: appToken, body: { alertEmail } });
+  if (!isOk(r)) throw ebayError('Failed to set eBay notification config (alert email)', r);
+}
+
 /** Finds (or creates) the Notification API destination for our endpoint. App token. */
 async function ensureEbayDestination() {
   const endpoint = getEbayNotificationEndpointUrl();
@@ -118,6 +136,7 @@ async function ensureEbayDestination() {
     throw err;
   }
   const appToken = await getEbayAppToken();
+  await ensureEbayNotificationConfig(appToken);
   const list = await ebayApiCall({ method: 'GET', path: `${NOTIFICATION_BASE}/destination`, accessToken: appToken, params: { limit: 100 } });
   if (isOk(list)) {
     const existing = (list.data?.destinations || []).find((d) => d?.deliveryConfig?.endpoint === endpoint);
