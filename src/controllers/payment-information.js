@@ -3,6 +3,7 @@ const debug = require("debug");
 const log = debug("app:paymentInformation");
 const finerworksService = require("../helpers/finerworks-service");
 const { logIncomingRequest, redactAndTruncate } = require("../helpers/request-log");
+const { encryptCustomerId, decryptCustomerId } = require("../helpers/customer-id-crypto");
 // const gateway = new braintree.BraintreeGateway({
 //     environment: braintree.Environment.Sandbox,
 //     merchantId: 'gz4pdd3wyb4m6534',
@@ -468,6 +469,113 @@ exports.getFullCustomerDetails = async (req, res) => {
       statusCode: 400,
       status: false,
       message: JSON.stringify(error),
+    });
+  }
+};
+
+/** Deep copy of the Braintree customer with the customer's id and every nested customerId encrypted. */
+function encryptCustomerIdsInResponse(customer, plainId) {
+  const copy = JSON.parse(JSON.stringify(customer));
+  const encrypted = encryptCustomerId(plainId);
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === 'customerId' && String(v) === String(plainId)) node[k] = encrypted;
+      else if (v && typeof v === 'object') walk(v);
+    }
+  };
+  walk(copy);
+  if (String(copy.id) === String(plainId)) copy.id = encrypted;
+  return copy;
+}
+
+/**
+ * GET /api/v2/get-customer-details?customerId=<encrypted>
+ * Same as get-customer-details, but customerId arrives encrypted (decrypted before the
+ * Braintree lookup) and goes back encrypted in the response (data.id and nested customerId).
+ */
+exports.getFullCustomerDetailsV2 = async (req, res) => {
+  try {
+    logIncomingRequest(log, {
+      method: req.method,
+      path: req.originalUrl || req.url,
+      functionName: 'getFullCustomerDetailsV2',
+      accountKey: req.body?.account_key || req.query?.account_key,
+      body: req.body,
+      query: req.query,
+    });
+    if (!req.query.customerId) {
+      log('getFullCustomerDetailsV2 rejected: missing customerId');
+      return res.status(400).json({
+        statusCode: 400,
+        status: false,
+        message: "Please provide customer id",
+      });
+    }
+    const customerId = decryptCustomerId(req.query.customerId);
+    if (!customerId) {
+      log('getFullCustomerDetailsV2 rejected: customerId could not be decrypted');
+      return res.status(400).json({
+        statusCode: 400,
+        status: false,
+        data: "Invalid customer id",
+      });
+    }
+    gateway.customer.find(customerId, (err, customer) => {
+      if (err) {
+        log('getFullCustomerDetailsV2: Braintree lookup failed: %s', err?.message || err);
+        return res.status(400).json({
+          statusCode: 400,
+          status: false,
+          data: "Invalid customer id",
+        });
+      }
+      if (customer) {
+        const successLog = JSON.stringify({
+          level: 'INFO',
+          platform: 'braintree',
+          method: req.method,
+          api: req.originalUrl || req.url,
+          function: 'getFullCustomerDetailsV2',
+          operation: 'Braintree customer details fetched successfully',
+          account_key: req.body?.account_key || req.query?.account_key || 'unknown',
+          result: { found: true },
+          timestamp: new Date().toISOString()
+        });
+        console.log(successLog);
+        log('Success in getFullCustomerDetailsV2: %s', successLog);
+        return res.status(200).json({
+          statusCode: 200,
+          status: true,
+          data: encryptCustomerIdsInResponse(customer, customerId),
+        });
+      }
+      log('getFullCustomerDetailsV2: no customer found');
+      return res.status(400).json({
+        statusCode: 400,
+        status: false,
+        data: "Invalid customer id",
+      });
+    });
+  } catch (error) {
+    const errorJson = JSON.stringify({
+      level: 'ERROR',
+      platform: 'braintree',
+      source: /CUSTOMER_ID_ENCRYPTION_KEY/.test(error?.message || '') ? 'lambda' : 'braintree_api',
+      function: 'getFullCustomerDetailsV2',
+      account_key: req.body?.account_key || req.query?.account_key || 'unknown',
+      httpStatus: error?.response?.status || null,
+      message: `Failed to fetch customer details: ${error?.message || 'Unknown error'}`,
+      detail: null,
+      timestamp: new Date().toISOString()
+    });
+    console.error(errorJson);
+    log('Formatted error in getFullCustomerDetailsV2: %s', errorJson);
+    return res.status(400).json({
+      statusCode: 400,
+      status: false,
+      message: error?.message || 'Unknown error',
     });
   }
 };

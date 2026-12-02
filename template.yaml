@@ -134,6 +134,13 @@ Resources:
               Ref: ProdApiGateway
             Method: GET
             Path: /api/get-customer-details
+        GetCustomerDetailsV2:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: ProdApiGateway
+            Method: GET
+            Path: /api/v2/get-customer-details
         UploadOrdersExcel:
           Type: Api
           Properties:
