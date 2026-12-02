@@ -63,7 +63,6 @@ const {
   transformBigcartelOrderToFinerWorksPayload,
   enrichOrderItemsWithProductGuids: enrichBigcartelOrderItemsWithProductGuids,
   buildBigcartelFulfillmentWebhookUrl,
-  buildBigcartelOrderWebhookUrl,
 } = require('../helpers/bigcartel-order-webhook');
 const { resolveEbayAuth } = require('./ebay-auth');
 const { createEbayOrderSubscription, deleteEbayOrderSubscription } = require('../helpers/ebay-notifications');
@@ -371,62 +370,22 @@ async function disableTiktokOrderSync(account_key, shopCipherHint) {
   }
 }
 
-const BIGCARTEL_ORDER_EVENT_TYPES = ['order.created', 'order.updated'];
-
 /**
- * UNCONFIRMED, flagged for live testing before go-live (see bigcartel-orders.js and
- * bigcartel-order-webhook.js header comments for the same caveat): the registration
- * endpoint/body shape below (POST /v1/webhooks, {url, events}) and the signature scheme
- * verified in bigcartelOrderWebhook below (X-Webhook-Signature, HMAC-SHA256) both come from
- * one third-party integration guide, not Big Cartel's own docs, which don't document webhook
- * registration in the publicly fetchable portion of their docs. Built against the best
- * available source rather than skipped, per explicit sign-off — needs verification against a
- * real Big Cartel app before any account relies on it for production order sync.
+ * Big Cartel has no API to register webhooks per store (POST /v1/accounts/{id}/webhooks
+ * returns 404 "The route you requested does not exist"). Webhooks are configured once on the
+ * Big Cartel app (developer dashboard -> app -> Webhook URL) and delivered for every connected
+ * store to /api/webhooks/bigcartel with the store's account_id in the body. Turning order
+ * sync on/off therefore only flips the order_sync flag; the receiver ignores order events
+ * for stores whose flag is off.
  */
 async function enableBigcartelOrderSync(account_key) {
-  const endpointUrl = buildBigcartelOrderWebhookUrl(account_key);
-  if (!endpointUrl || !endpointUrl.toLowerCase().startsWith('https://')) {
-    const err = new Error(
-      'Big Cartel order webhook URL is not configured. Set BIGCARTEL_ORDER_CREATE_WEBHOOK_URL or OFA_PUBLIC_API_BASE_URL (https).'
-    );
-    err.status = 500;
-    throw err;
-  }
-
-  const { accessToken, accountId } = await resolveBigcartelAuth({ account_key });
-  const r = await bigcartelApiCall({
-    method: 'POST',
-    path: `/v1/accounts/${accountId}/webhooks`,
-    accessToken,
-    body: { data: { type: 'webhooks', attributes: { url: endpointUrl, events: BIGCARTEL_ORDER_EVENT_TYPES } } },
-  });
-  if (r.status < 200 || r.status >= 300) {
-    const summary = summarizeBigcartelHttpError({ response: r });
-    const err = new Error(`Failed to register Big Cartel order webhook: ${summary.message}`);
-    err.status = r.status >= 400 ? r.status : 502;
-    err.data = summary;
-    throw err;
-  }
-
-  const webhookId = r.data?.data?.id || null;
-  return { endpointUrl, webhookId };
+  // Validates the connection (token + account id) so enabling fails fast if it's broken.
+  await resolveBigcartelAuth({ account_key });
+  return { endpointUrl: null, webhookId: null };
 }
 
-async function disableBigcartelOrderSync(account_key, webhookId) {
-  if (!webhookId) return;
-  const { accessToken, accountId } = await resolveBigcartelAuth({ account_key });
-  const r = await bigcartelApiCall({
-    method: 'DELETE',
-    path: `/v1/accounts/${accountId}/webhooks/${encodeURIComponent(webhookId)}`,
-    accessToken,
-  });
-  if (r.status !== 404 && (r.status < 200 || r.status >= 300)) {
-    const summary = summarizeBigcartelHttpError({ response: r });
-    const err = new Error(`Failed to remove Big Cartel order webhook: ${summary.message}`);
-    err.status = r.status >= 400 ? r.status : 502;
-    err.data = summary;
-    throw err;
-  }
+async function disableBigcartelOrderSync() {
+  // Nothing to remove: the app-level webhook stays configured for the other stores.
 }
 
 /**
@@ -725,14 +684,14 @@ exports.setPlatformOrderSync = async (req, res) => {
     } else if (connectionName === 'Big Cartel') {
       if (order_sync) {
         const result = await enableBigcartelOrderSync(trimmedKey);
-        syncMessage = 'Big Cartel order webhook registered successfully (best-effort — see docs caveat)';
+        syncMessage = 'Big Cartel order sync enabled (orders arrive through the app webhook)';
         connections[idx] = applyOrderSyncToConnection(existingConn, true, {
           order_create_webhook_url: result.endpointUrl,
           webhook_id: result.webhookId,
         });
       } else {
         await disableBigcartelOrderSync(trimmedKey, existingData.webhook_id || null);
-        syncMessage = 'Big Cartel order webhook removed and order sync disabled';
+        syncMessage = 'Big Cartel order sync disabled';
         connections[idx] = applyOrderSyncToConnection(existingConn, false);
       }
     } else if (connectionName === 'eBay') {

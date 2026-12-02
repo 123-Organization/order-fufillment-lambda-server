@@ -343,8 +343,9 @@ const fulfillBigcartelOrderWithTrackingInfo = async (req, res) => {
   try {
     const account_key = req.body?.account_key || req.query?.account_key;
     const order_id = req.body?.order_id || req.query?.order_id;
-    const orderNumber = req.body?.orderNumber || req.body?.order_po || null;
-    const carrier = req.body?.carrier || req.query?.carrier || null;
+    // FinerWorks calls the fulfillment URL with orderNumber in the query string.
+    const orderNumber = req.body?.orderNumber || req.body?.order_po || req.query?.orderNumber || req.query?.order_po || null;
+    let carrier = req.body?.carrier || req.query?.carrier || null;
 
     if (!order_id) {
       return sendApiError(res, 400, 'Missing required parameter: order_id');
@@ -358,7 +359,9 @@ const fulfillBigcartelOrderWithTrackingInfo = async (req, res) => {
         order_pos: [orderNumber],
         account_key: String(account_key).trim(),
       });
-      trackingNumber = orderStatusData?.orders?.[0]?.shipments?.[0]?.tracking_number || null;
+      const shipment = orderStatusData?.orders?.[0]?.shipments?.[0] || null;
+      trackingNumber = shipment?.tracking_number || null;
+      carrier = carrier || shipment?.carrier || shipment?.shipping_carrier || null;
     }
     if (!trackingNumber) {
       return sendApiError(res, 400, 'Missing required parameter: trackingNumber (or orderNumber to look it up from FinerWorks)');
