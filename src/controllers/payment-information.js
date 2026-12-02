@@ -3,6 +3,7 @@ const debug = require("debug");
 const log = debug("app:paymentInformation");
 const finerworksService = require("../helpers/finerworks-service");
 const { logIncomingRequest, redactAndTruncate } = require("../helpers/request-log");
+const { encryptCustomerId, decryptCustomerId } = require("../helpers/customer-id-crypto");
 // const gateway = new braintree.BraintreeGateway({
 //     environment: braintree.Environment.Sandbox,
 //     merchantId: 'gz4pdd3wyb4m6534',
@@ -393,6 +394,23 @@ exports.addPaymentCard = async (req, res) => {
   }
 };
 
+/** Deep copy of the Braintree customer with every customerId (and the customer's own id) encrypted. */
+function encryptCustomerIdsInResponse(customer, plainId) {
+  const copy = JSON.parse(JSON.stringify(customer));
+  const encrypted = encryptCustomerId(plainId);
+  const walk = (node) => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (!node || typeof node !== 'object') return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === 'customerId' && String(v) === String(plainId)) node[k] = encrypted;
+      else if (v && typeof v === 'object') walk(v);
+    }
+  };
+  walk(copy);
+  if (String(copy.id) === String(plainId)) copy.id = encrypted;
+  return copy;
+}
+
 exports.getFullCustomerDetails = async (req, res) => {
   try {
     logIncomingRequest(log, {
@@ -405,16 +423,26 @@ exports.getFullCustomerDetails = async (req, res) => {
     });
     if (!req.query.customerId) {
       log('getFullCustomerDetails rejected: missing customerId');
-      res.status(400).json({
+      return res.status(400).json({
         statusCode: 400,
         status: false,
         message: "Please provide customer id",
       });
     }
-    gateway.customer.find(req.query.customerId, (err, customer) => {
+    // customerId arrives encrypted; decrypt before looking it up in Braintree.
+    const customerId = decryptCustomerId(req.query.customerId);
+    if (!customerId) {
+      log('getFullCustomerDetails rejected: customerId could not be decrypted');
+      return res.status(400).json({
+        statusCode: 400,
+        status: false,
+        data: "Invalid customer id",
+      });
+    }
+    gateway.customer.find(customerId, (err, customer) => {
       if (err) {
-        log('getFullCustomerDetails: Braintree lookup failed for customerId=%s: %s', req.query.customerId, err?.message || err);
-        res.status(400).json({
+        log('getFullCustomerDetails: Braintree lookup failed: %s', err?.message || err);
+        return res.status(400).json({
           statusCode: 400,
           status: false,
           data: "Invalid customer id",
@@ -430,24 +458,24 @@ exports.getFullCustomerDetails = async (req, res) => {
           function: 'getFullCustomerDetails',
           operation: 'Braintree customer details fetched successfully',
           account_key: req.body?.account_key || req.query?.account_key || 'unknown',
-          result: { customerId: req.query.customerId },
+          result: { found: true },
           timestamp: new Date().toISOString()
         });
         console.log(successLog);
         log('Success in getFullCustomerDetails: %s', successLog);
-        res.status(200).json({
+        return res.status(200).json({
           statusCode: 200,
           status: true,
-          data: customer,
-        });
-      } else {
-        log('getFullCustomerDetails: no customer found for customerId=%s', req.query.customerId);
-        res.status(400).json({
-          statusCode: 400,
-          status: false,
-          data: "Invalid customer id",
+          // customerId goes back encrypted (customer.id and every nested customerId).
+          data: encryptCustomerIdsInResponse(customer, customerId),
         });
       }
+      log('getFullCustomerDetails: no customer found');
+      return res.status(400).json({
+        statusCode: 400,
+        status: false,
+        data: "Invalid customer id",
+      });
     });
   } catch (error) {
     log("error is", error);
