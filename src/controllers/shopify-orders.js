@@ -1,8 +1,16 @@
 const axios = require('axios');
+const crypto = require('crypto');
 const finerworksService = require('../helpers/finerworks-service');
 const debug = require('debug');
 const { sendApiError } = require('../helpers/api-error');
 const { logIncomingRequest, redactAndTruncate } = require('../helpers/request-log');
+const {
+  shopifyGraphql,
+  legacyIdFromGid,
+  toGid,
+  listShopifyWebhooks: listShopifyWebhookSubscriptions,
+  deleteShopifyWebhook: deleteShopifyWebhookSubscription,
+} = require('../helpers/shopify-webhook-api');
 const log = debug('app:shopifyOrders');
 
 const normalizeShopDomain = (shopInput) => {
@@ -1096,10 +1104,15 @@ const ensureInventoryItemStockedAtLocation = async ({
   }
 };
 
-// Mutation to set inventory quantity using the newer InventorySetQuantities API
+// Mutation to set inventory quantity using the newer InventorySetQuantities API.
+// From Admin API 2026-04: ignoreCompareQuantity/compareQuantity are gone, every quantity must
+// carry changeFromQuantity (null skips the compare-and-set check), and an @idempotent key is
+// required. This call is pinned to SHOPIFY_INVENTORY_API_VERSION (>= 2026-04) for that shape,
+// independent of SHOPIFY_API_VERSION used elsewhere.
+const INVENTORY_API_VERSION = process.env.SHOPIFY_INVENTORY_API_VERSION || '2026-10';
 const INVENTORY_SET_QUANTITIES_MUTATION = `
-  mutation inventorySetQuantities($input: InventorySetQuantitiesInput!) {
-    inventorySetQuantities(input: $input) {
+  mutation inventorySetQuantities($input: InventorySetQuantitiesInput!, $idempotencyKey: String!) {
+    inventorySetQuantities(input: $input) @idempotent(key: $idempotencyKey) {
       inventoryAdjustmentGroup {
         id
         createdAt
@@ -1122,12 +1135,11 @@ const INVENTORY_SET_QUANTITIES_MUTATION = `
 const setInventoryQuantity = async ({
   shopDomain,
   accessToken,
-  apiVersion,
   inventoryItemId,
   locationId,
   quantity,
 }) => {
-  const endpoint = `https://${shopDomain}/admin/api/${apiVersion}/graphql.json`;
+  const endpoint = `https://${shopDomain}/admin/api/${INVENTORY_API_VERSION}/graphql.json`;
   const headers = {
     'X-Shopify-Access-Token': accessToken,
     'Content-Type': 'application/json',
@@ -1137,15 +1149,17 @@ const setInventoryQuantity = async ({
     input: {
       name: 'available',
       reason: 'correction',
-      ignoreCompareQuantity: true,
       quantities: [
         {
           inventoryItemId,
           locationId,
           quantity,
+          // Mandatory from 2026-04; null = set unconditionally (what ignoreCompareQuantity did).
+          changeFromQuantity: null,
         },
       ],
     },
+    idempotencyKey: crypto.randomUUID(),
   };
 
   try {
@@ -1222,7 +1236,6 @@ const applyInventoryToShopifyVariants = async ({
         const adjustResult = await setInventoryQuantity({
           shopDomain,
           accessToken,
-          apiVersion,
           inventoryItemId,
           locationId,
           quantity,
@@ -5346,6 +5359,94 @@ const syncShopifyProducts = async (req, res) => {
   }
 };
 
+
+// ---------------------------------------------------------------------------------------------
+// Carrier services via the GraphQL Admin API (carrierServices / carrierServiceCreate / Update /
+// Delete) — replaces the REST carrier_services.json calls that were pinned to the unsupported
+// 2024-01 version. Responses keep the REST carrier_service shape the frontend already reads.
+// ---------------------------------------------------------------------------------------------
+const CARRIER_SERVICE_FIELDS = `
+  id
+  name
+  formattedName
+  callbackUrl
+  active
+  supportsServiceDiscovery
+`;
+
+const CARRIER_SERVICES_QUERY = `
+  query carrierServices($first: Int!, $after: String) {
+    carrierServices(first: $first, after: $after) {
+      edges { node { ${CARRIER_SERVICE_FIELDS} } }
+      pageInfo { hasNextPage endCursor }
+    }
+  }
+`;
+
+const CARRIER_SERVICE_CREATE_MUTATION = `
+  mutation carrierServiceCreate($input: DeliveryCarrierServiceCreateInput!) {
+    carrierServiceCreate(input: $input) {
+      carrierService { ${CARRIER_SERVICE_FIELDS} }
+      userErrors { field message }
+    }
+  }
+`;
+
+const CARRIER_SERVICE_UPDATE_MUTATION = `
+  mutation carrierServiceUpdate($input: DeliveryCarrierServiceUpdateInput!) {
+    carrierServiceUpdate(input: $input) {
+      carrierService { ${CARRIER_SERVICE_FIELDS} }
+      userErrors { field message }
+    }
+  }
+`;
+
+const CARRIER_SERVICE_DELETE_MUTATION = `
+  mutation carrierServiceDelete($id: ID!) {
+    carrierServiceDelete(id: $id) {
+      deletedId
+      userErrors { field message }
+    }
+  }
+`;
+
+/** GraphQL DeliveryCarrierService -> REST carrier_service shape. */
+const toRestCarrierService = (node) =>
+  node
+    ? {
+        id: Number(legacyIdFromGid(node.id)) || legacyIdFromGid(node.id),
+        admin_graphql_api_id: node.id,
+        name: node.name ?? null,
+        formatted_name: node.formattedName ?? null,
+        callback_url: node.callbackUrl ?? null,
+        active: node.active,
+        service_discovery: node.supportsServiceDiscovery,
+        carrier_service_type: 'api',
+        format: 'json',
+      }
+    : null;
+
+const fetchAllCarrierServices = async (accessToken, shopDomain) => {
+  const nodes = [];
+  let after = null;
+  for (let page = 0; page < 10; page++) {
+    const data = await shopifyGraphql(accessToken, shopDomain, CARRIER_SERVICES_QUERY, { first: 100, after });
+    const conn = data.carrierServices || {};
+    for (const { node } of conn.edges || []) if (node) nodes.push(node);
+    if (!conn.pageInfo?.hasNextPage) break;
+    after = conn.pageInfo.endCursor;
+  }
+  return nodes;
+};
+
+/** Accepts the REST-style body ({name, callback_url, service_discovery, active}) or camelCase. */
+const toCarrierServiceInput = (cs) => ({
+  name: cs?.name != null ? String(cs.name).trim() : null,
+  callbackUrl: cs?.callback_url || cs?.callbackUrl || null,
+  supportsServiceDiscovery: (cs?.service_discovery ?? cs?.supportsServiceDiscovery ?? true) !== false,
+  active: (cs?.active ?? true) !== false,
+});
+
 /**
  * Create a Shopify Carrier Service for real-time shipping rates.
  *
@@ -5399,21 +5500,40 @@ const createShopifyCarrierService = async (req, res) => {
       return sendApiError(res, 400, "Invalid storeName. Expected shopname or shopname.myshopify.com");
     }
 
-    // Per Shopify REST Admin API 2024-01:
-    // POST https://{shop_domain}/admin/api/2024-01/carrier_services.json
-    const endpoint = `https://${shopDomain}/admin/api/2024-01/carrier_services.json`;
-    const headers = {
-      'X-Shopify-Access-Token': accessToken,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
+    const input = toCarrierServiceInput(carrierService);
+    if (!input.name || !input.callbackUrl) {
+      return sendApiError(res, 400, "carrier_service.name and carrier_service.callback_url are required");
+    }
 
-    // We wrap whatever client sends in the required top-level key.
-    const payload = {
-      carrier_service: carrierService,
-    };
-
-    const resp = await axios.post(endpoint, payload, { headers });
+    // Idempotent: a carrier with this name already on the shop is updated instead of failing
+    // the create (Shopify rejects duplicate names).
+    const existing = (await fetchAllCarrierServices(accessToken, shopDomain)).find(
+      (n) => String(n?.name || '').trim().toLowerCase() === input.name.toLowerCase()
+    );
+    let action;
+    let node;
+    if (existing) {
+      const data = await shopifyGraphql(
+        accessToken,
+        shopDomain,
+        CARRIER_SERVICE_UPDATE_MUTATION,
+        { input: { id: existing.id, ...input } },
+        { payloadKey: 'carrierServiceUpdate' }
+      );
+      action = 'updated';
+      node = data.carrierServiceUpdate.carrierService;
+    } else {
+      const data = await shopifyGraphql(
+        accessToken,
+        shopDomain,
+        CARRIER_SERVICE_CREATE_MUTATION,
+        { input },
+        { payloadKey: 'carrierServiceCreate' }
+      );
+      action = 'created';
+      node = data.carrierServiceCreate.carrierService;
+    }
+    const restCarrierService = toRestCarrierService(node);
 
     const successLog = JSON.stringify({
       level: 'INFO',
@@ -5421,9 +5541,9 @@ const createShopifyCarrierService = async (req, res) => {
       method: req.method,
       api: req.originalUrl || req.url,
       function: 'createShopifyCarrierService',
-      operation: 'Shopify carrier service created successfully',
+      operation: `Shopify carrier service ${action} successfully`,
       shop: shopDomain,
-      result: { carrierServiceId: resp.data?.carrier_service?.id || null },
+      result: { carrierServiceId: restCarrierService?.id || null, action },
       timestamp: new Date().toISOString(),
     });
     console.log(successLog);
@@ -5431,11 +5551,12 @@ const createShopifyCarrierService = async (req, res) => {
 
     return res.status(200).json({
       success: true,
-      carrier_service: resp.data?.carrier_service || null,
+      action,
+      carrier_service: restCarrierService,
       shopDomain,
-      // Echo the exact payload we sent to Shopify so callers can inspect it.
-      requestPayload: payload,
-      raw: resp.data,
+      // Echo the input we sent to Shopify so callers can inspect it.
+      requestPayload: { input },
+      raw: { carrierService: node },
     });
   } catch (err) {
     const errorJson = JSON.stringify({
@@ -5498,21 +5619,15 @@ const listShopifyCarrierServices = async (req, res) => {
       return sendApiError(res, 400, "Invalid storeName. Expected shopname or shopname.myshopify.com");
     }
 
-    const endpoint = `https://${shopDomain}/admin/api/2024-01/carrier_services.json`;
-    const headers = {
-      'X-Shopify-Access-Token': accessToken,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-
-    const resp = await axios.get(endpoint, { headers });
-    log('Success in listShopifyCarrierServices: shop=%s count=%d', shopDomain, (resp.data?.carrier_services || []).length);
+    const nodes = await fetchAllCarrierServices(accessToken, shopDomain);
+    const carrierServices = nodes.map(toRestCarrierService);
+    log('Success in listShopifyCarrierServices: shop=%s count=%d', shopDomain, carrierServices.length);
 
     return res.status(200).json({
       success: true,
       shopDomain,
-      carrier_services: resp.data?.carrier_services || [],
-      raw: resp.data,
+      carrier_services: carrierServices,
+      raw: { carrierServices: nodes },
     });
   } catch (err) {
     const errorJson = JSON.stringify({
@@ -5581,14 +5696,13 @@ const deleteShopifyCarrierService = async (req, res) => {
       return sendApiError(res, 400, "Invalid storeName. Expected shopname or shopname.myshopify.com");
     }
 
-    const endpoint = `https://${shopDomain}/admin/api/2024-01/carrier_services/${carrierServiceId}.json`;
-    const headers = {
-      'X-Shopify-Access-Token': accessToken,
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    };
-
-    await axios.delete(endpoint, { headers });
+    await shopifyGraphql(
+      accessToken,
+      shopDomain,
+      CARRIER_SERVICE_DELETE_MUTATION,
+      { id: toGid('DeliveryCarrierService', carrierServiceId) },
+      { payloadKey: 'carrierServiceDelete' }
+    );
     log('Success in deleteShopifyCarrierService: shop=%s carrier_service_id=%s', shopDomain, carrierServiceId);
 
     return res.status(200).json({
@@ -5804,10 +5918,29 @@ const shopifyCarrierServiceCallback = async (req, res) => {
       });
     }
 
+    // Resolve the account for the shop that is asking for rates. Shopify identifies it in the
+    // X-Shopify-Shop-Domain header; the shop-less lookup is only a fallback when the header is
+    // missing (it returns one fixed account, so with several shops it would price checkout
+    // against the wrong account).
+    const shopDomain = normalizeShopDomain(
+      String(req.headers['x-shopify-shop-domain'] || req.query?.shop || '').trim()
+    );
     let accountKey = null;
     try {
-      const accountInfo = await fetchAccountInfoByShop();
-      log('carrier-service/callback account-info success=%s', accountInfo?.success);
+      let accountInfo = null;
+      if (shopDomain) {
+        accountInfo = await fetchAccountInfoByShopDomain(shopDomain);
+      } else {
+        console.warn(JSON.stringify({
+          level: 'WARN',
+          platform: 'shopify',
+          function: 'shopifyCarrierServiceCallback',
+          message: 'No X-Shopify-Shop-Domain header on carrier rate request; using shop-less account lookup',
+          timestamp: new Date().toISOString(),
+        }));
+        accountInfo = await fetchAccountInfoByShop();
+      }
+      log('carrier-service/callback shop=%s account-info success=%s', shopDomain || 'none', accountInfo?.success);
       if (accountInfo?.success === true && accountInfo?.account_key) {
         accountKey = String(accountInfo.account_key);
       }
@@ -6312,7 +6445,7 @@ const registerShopifyOrderCreateWebhook = async (req, res) => {
   }
 };
 
-// List Shopify webhooks via REST Admin API.
+// List Shopify webhooks via the GraphQL Admin API.
 // Expects:
 // - storeName/shop
 // - access_token (body/header/bearer)
@@ -6340,8 +6473,6 @@ const listShopifyWebhooks = async (req, res) => {
       req.query?.storeName ||
       req.query?.shop;
 
-    const apiVersion = process.env.SHOPIFY_API_VERSION || '2025-10';
-
     if (!accessToken || !storeName) {
       log('listShopifyWebhooks rejected: missing access_token/storeName');
       return sendApiError(res, 400, "Missing required parameters: access_token and storeName");
@@ -6353,18 +6484,14 @@ const listShopifyWebhooks = async (req, res) => {
       return sendApiError(res, 400, "Invalid storeName. Expected shopname or shopname.myshopify.com");
     }
 
-    const endpoint = `https://${shopDomain}/admin/api/${apiVersion}/webhooks.json`;
-    const headers = {
-      'X-Shopify-Access-Token': accessToken,
-      Accept: 'application/json',
-    };
-    const resp = await axios.get(endpoint, { headers });
-    log('Success in listShopifyWebhooks: shop=%s count=%d', shopDomain, (resp.data?.webhooks || []).length);
+    // GraphQL webhookSubscriptions (REST webhooks.json is legacy); returned in the REST shape.
+    const { webhooks } = await listShopifyWebhookSubscriptions(accessToken, shopDomain);
+    log('Success in listShopifyWebhooks: shop=%s count=%d', shopDomain, webhooks.length);
 
     return res.status(200).json({
       success: true,
       shopDomain,
-      webhooks: resp.data?.webhooks || [],
+      webhooks,
     });
   } catch (err) {
     const errorJson = JSON.stringify({
@@ -6384,7 +6511,7 @@ const listShopifyWebhooks = async (req, res) => {
   }
 };
 
-// Delete a Shopify webhook by id via REST Admin API.
+// Delete a Shopify webhook by id via the GraphQL Admin API.
 // Expects:
 // - storeName/shop
 // - access_token (body/header/bearer)
@@ -6421,7 +6548,6 @@ const deleteShopifyWebhookById = async (req, res) => {
       req.query?.webhookId ||
       req.query?.id;
 
-    const apiVersion = process.env.SHOPIFY_API_VERSION || '2025-10';
 
     if (!accessToken || !storeName) {
       log('deleteShopifyWebhookById rejected: missing access_token/storeName');
@@ -6434,9 +6560,9 @@ const deleteShopifyWebhookById = async (req, res) => {
     }
 
     const webhookId = String(webhookIdRaw).trim();
-    if (!/^\d+$/.test(webhookId)) {
-      log('deleteShopifyWebhookById rejected: non-numeric webhook_id %s', webhookId);
-      return sendApiError(res, 400, "webhook_id must be a numeric id");
+    if (!/^\d+$/.test(webhookId) && !/^gid:\/\/shopify\/WebhookSubscription\/\d+$/.test(webhookId)) {
+      log('deleteShopifyWebhookById rejected: invalid webhook_id %s', webhookId);
+      return sendApiError(res, 400, "webhook_id must be a numeric id or WebhookSubscription GID");
     }
 
     const shopDomain = normalizeShopDomain(storeName);
@@ -6445,13 +6571,7 @@ const deleteShopifyWebhookById = async (req, res) => {
       return sendApiError(res, 400, "Invalid storeName. Expected shopname or shopname.myshopify.com");
     }
 
-    const endpoint = `https://${shopDomain}/admin/api/${apiVersion}/webhooks/${webhookId}.json`;
-    const headers = {
-      'X-Shopify-Access-Token': accessToken,
-      Accept: 'application/json',
-    };
-
-    await axios.delete(endpoint, { headers });
+    await deleteShopifyWebhookSubscription(accessToken, shopDomain, webhookId);
     log('Success in deleteShopifyWebhookById: shop=%s webhook_id=%s', shopDomain, webhookId);
 
     return res.status(200).json({
