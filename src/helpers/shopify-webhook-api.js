@@ -58,17 +58,114 @@ function shopifyHeaders(accessToken) {
   };
 }
 
+/**
+ * POST a GraphQL Admin API request and return `data`. Throws on transport errors, top-level
+ * GraphQL `errors`, and (when `payloadKey` is given) on that mutation's userErrors.
+ */
+async function shopifyGraphql(accessToken, shopDomain, query, variables = {}, { payloadKey = null } = {}) {
+  const endpoint = `https://${shopDomain}/admin/api/${shopifyApiVersion()}/graphql.json`;
+  const resp = await axios.post(
+    endpoint,
+    { query, variables },
+    { headers: { ...shopifyHeaders(accessToken), 'Content-Type': 'application/json' }, timeout: 60000 }
+  );
+  if (resp.data?.errors) {
+    const message = Array.isArray(resp.data.errors)
+      ? resp.data.errors.map((e) => e.message).join('; ')
+      : 'Unknown GraphQL error';
+    const err = new Error(message);
+    err.status = 502;
+    throw err;
+  }
+  const data = resp.data?.data || {};
+  if (payloadKey) {
+    const payload = data[payloadKey];
+    if (!payload) {
+      const err = new Error(`Invalid Shopify response for ${payloadKey}`);
+      err.status = 502;
+      throw err;
+    }
+    if (Array.isArray(payload.userErrors) && payload.userErrors.length > 0) {
+      const err = new Error(
+        payload.userErrors.map((e) => `${e.field ? e.field.join('.') : 'error'}: ${e.message}`).join('; ')
+      );
+      err.status = 400;
+      err.userErrors = payload.userErrors;
+      throw err;
+    }
+  }
+  return data;
+}
+
+/** gid://shopify/<Type>/123 -> "123" (numeric ids pass through). */
+function legacyIdFromGid(gid) {
+  const m = String(gid || '').match(/(\d+)$/);
+  return m ? m[1] : null;
+}
+
+/** Accepts a numeric id or a full GID and returns the GID for `type`. */
+function toGid(type, id) {
+  const s = String(id || '').trim();
+  if (!s) return null;
+  return s.startsWith('gid://') ? s : `gid://shopify/${type}/${s}`;
+}
+
+/** ORDERS_CREATE -> orders/create, INVENTORY_LEVELS_UPDATE -> inventory_levels/update (REST topic form). */
+function graphqlTopicToRest(topic) {
+  const t = String(topic || '').toLowerCase();
+  const i = t.lastIndexOf('_');
+  return i === -1 ? t : `${t.slice(0, i)}/${t.slice(i + 1)}`;
+}
+
+const WEBHOOK_SUBSCRIPTIONS_QUERY = `
+  query webhookSubscriptions($first: Int!, $after: String) {
+    webhookSubscriptions(first: $first, after: $after) {
+      edges {
+        node {
+          id
+          topic
+          format
+          uri
+          createdAt
+          updatedAt
+        }
+      }
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+    }
+  }
+`;
+
+/**
+ * Lists the app's webhook subscriptions via GraphQL (replaces REST GET webhooks.json) and returns
+ * them in the REST shape callers already use: { id (numeric), topic ("orders/create"),
+ * address, format, created_at, updated_at, admin_graphql_api_id }.
+ */
 async function listShopifyWebhooks(accessToken, storeName) {
   const shopDomain = normalizeShopDomain(storeName);
-  const endpoint = `https://${shopDomain}/admin/api/${shopifyApiVersion()}/webhooks.json`;
-  const resp = await axios.get(endpoint, {
-    headers: shopifyHeaders(accessToken),
-    timeout: 60000,
-  });
-  return {
-    shopDomain,
-    webhooks: Array.isArray(resp?.data?.webhooks) ? resp.data.webhooks : [],
-  };
+  const webhooks = [];
+  let after = null;
+  for (let page = 0; page < 20; page++) {
+    const data = await shopifyGraphql(accessToken, shopDomain, WEBHOOK_SUBSCRIPTIONS_QUERY, { first: 100, after });
+    const conn = data.webhookSubscriptions || {};
+    for (const { node } of conn.edges || []) {
+      if (!node) continue;
+      webhooks.push({
+        id: Number(legacyIdFromGid(node.id)) || legacyIdFromGid(node.id),
+        admin_graphql_api_id: node.id,
+        topic: graphqlTopicToRest(node.topic),
+        address: node.uri,
+        format: String(node.format || 'JSON').toLowerCase(),
+        created_at: node.createdAt || null,
+        updated_at: node.updatedAt || null,
+      });
+    }
+    if (!conn.pageInfo?.hasNextPage) break;
+    after = conn.pageInfo.endCursor;
+  }
+  return { shopDomain, webhooks };
 }
 
 async function createShopifyWebhookSubscription(
@@ -137,15 +234,35 @@ async function createShopifyWebhookSubscription(
   };
 }
 
+const WEBHOOK_SUBSCRIPTION_DELETE_MUTATION = `
+  mutation webhookSubscriptionDelete($id: ID!) {
+    webhookSubscriptionDelete(id: $id) {
+      deletedWebhookSubscriptionId
+      userErrors {
+        field
+        message
+      }
+    }
+  }
+`;
+
+/** Deletes a webhook subscription via GraphQL (replaces REST DELETE webhooks/{id}.json).
+ * Accepts a numeric id or GID. An id that no longer exists is treated as already deleted,
+ * matching the old REST behaviour of accepting 404. */
 async function deleteShopifyWebhook(accessToken, storeName, webhookId) {
   const shopDomain = normalizeShopDomain(storeName);
   const id = String(webhookId || '').trim();
-  const endpoint = `https://${shopDomain}/admin/api/${shopifyApiVersion()}/webhooks/${encodeURIComponent(id)}.json`;
-  await axios.delete(endpoint, {
-    headers: shopifyHeaders(accessToken),
-    timeout: 60000,
-    validateStatus: (status) => status === 200 || status === 204 || status === 404,
-  });
+  try {
+    await shopifyGraphql(
+      accessToken,
+      shopDomain,
+      WEBHOOK_SUBSCRIPTION_DELETE_MUTATION,
+      { id: toGid('WebhookSubscription', id) },
+      { payloadKey: 'webhookSubscriptionDelete' }
+    );
+  } catch (err) {
+    if (!(err.userErrors || []).some((e) => /does not exist|not found/i.test(e?.message || ''))) throw err;
+  }
   return { shopDomain, deletedWebhookId: id };
 }
 
@@ -188,6 +305,11 @@ function resolveShopifyCredentials(body, connection, existingData) {
 }
 
 module.exports = {
+  shopifyApiVersion,
+  shopifyGraphql,
+  legacyIdFromGid,
+  toGid,
+  graphqlTopicToRest,
   normalizeShopDomain,
   mapWebhookTopicToGraphql,
   isOrdersCreateTopic,
