@@ -146,7 +146,7 @@ Resources:
         Fn::GetAtt:
         - MyLambdaExecutionRole
         - Arn
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900
@@ -484,7 +484,7 @@ Resources:
         Fn::GetAtt:
         - MyLambdaExecutionRole
         - Arn
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900
@@ -823,7 +823,7 @@ Resources:
         Fn::GetAtt:
         - MyLambdaExecutionRole
         - Arn
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900
@@ -1038,7 +1038,7 @@ Resources:
         Fn::GetAtt:
         - MyLambdaExecutionRole
         - Arn
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
       MemorySize: 3008
       Timeout: 900

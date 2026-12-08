@@ -136,7 +136,7 @@ Resources:
       FunctionName: OrderFullFillmentServerLessDevServerV2Againdev
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       CodeUri: .
       MemorySize: 3008
       Timeout: 900
@@ -443,7 +443,7 @@ Resources:
       FunctionName: OrderFullFillmentServerLessDevServerV3Againdev
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       CodeUri: .
       MemorySize: 3008
       Timeout: 900
@@ -784,7 +784,7 @@ Resources:
       FunctionName: OrderFullFillmentServerLessDevServerAgainNew
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
-      Runtime: nodejs18.x
+      Runtime: nodejs24.x
       CodeUri: .
       MemorySize: 3008
       Timeout: 900
@@ -967,7 +967,7 @@ Resources:
       FunctionName: OrderFullFillmentServerLessDevServerMarketplaces
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
-      Runtime: nodejs22.x
+      Runtime: nodejs24.x
       CodeUri: .
       MemorySize: 3008
       Timeout: 900
