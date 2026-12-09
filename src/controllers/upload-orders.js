@@ -898,7 +898,8 @@ exports.uploadOrdersToLocalDatabase = async (req, res) => {
         order.createdAt = new Date();
         order.submittedAt = null;
         order.source = "woocommerece"
-        const urlEncodedData = urlEncodeJSON(order);
+        // encodeURIComponent leaves ' unencoded, which would end the SQL string literal early.
+        const urlEncodedData = urlEncodeJSON(order).replace(/'/g, '%27');
         const insertPayload = {
           tablename: process.env.FINER_fwAPI_FULFILLMENTS_TABLE,
           fields:
@@ -948,6 +949,12 @@ exports.uploadOrdersToLocalDatabase = async (req, res) => {
     });
     console.error(errorJson);
     log('Formatted error in uploadOrdersToLocalDatabase: %s', errorJson);
+    const fwMessage = err?.response?.data?.Message || err?.response?.data?.message || err?.response?.data?.error || null;
+    res.status(err?.response?.status && err.response.status < 500 ? err.response.status : 400).json({
+      statusCode: err?.response?.status && err.response.status < 500 ? err.response.status : 400,
+      status: false,
+      message: `Failed to upload orders: ${fwMessage || err?.message || 'Unknown error'}`,
+    });
   }
 };
 
