@@ -998,6 +998,18 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/webhooks/bigcartel/order-event"
+        BigcartelWebhook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/webhooks/bigcartel"
+        BigcartelSyncProducts:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcartel/sync-products"
         EbayAuthStart:
           Type: Api
           Properties:
