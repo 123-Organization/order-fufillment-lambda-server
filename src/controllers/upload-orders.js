@@ -640,6 +640,19 @@ exports.uploadOrdersToLocalDatabaseFromExcel = async (req, res) => {
         payment_token: reqBody.payment_token,
       };
       const { orders } = payloadToBeSubmitted;
+      // FinerWorks rejects an order without a recipient name. Missing first/last name halves are
+      // filled in before saving (ensureRecipientNameValidForSave); an order with no name and no
+      // company name can't be fixed, so reject the request up front, before anything is saved.
+      const ordersWithoutRecipientName = findOrdersWithoutRecipientName(orders);
+      if (ordersWithoutRecipientName.length) {
+        log('rejected: recipient name missing for order_po %s', ordersWithoutRecipientName.join(', '));
+        return res.status(400).json({
+          statusCode: 400,
+          status: false,
+          message: `Recipient name is required. Missing for order(s): ${ordersWithoutRecipientName.join(', ')}`,
+          invalid_order_pos: ordersWithoutRecipientName,
+        });
+      }
       // Skip orders that already exist in FinerWorks, checked against BOTH real/submitted orders
       // (list_orders, filtered by the payload's order_pos) and staged/pending orders
       // (list_pending_orders). The two lookups are independent, so run them in parallel. Matched by
@@ -719,6 +732,7 @@ exports.uploadOrdersToLocalDatabaseFromExcel = async (req, res) => {
         }
 
         ensureOrderItemsValidForSave(order);
+        ensureRecipientNameValidForSave(order);
         ensureValidOrderKey(order);
         const savePayload = {
           orders: [sanitizeOrderStringsForFinerWorks(order)],
@@ -987,6 +1001,19 @@ exports.uploadOrdersToLocalDatabaseShopify = async (req, res) => {
         payment_token: reqBody.payment_token,
       };
       const { orders } = payloadToBeSubmitted;
+      // FinerWorks rejects an order without a recipient name. Missing first/last name halves are
+      // filled in before saving (ensureRecipientNameValidForSave); an order with no name and no
+      // company name can't be fixed, so reject the request up front, before anything is saved.
+      const ordersWithoutRecipientName = findOrdersWithoutRecipientName(orders);
+      if (ordersWithoutRecipientName.length) {
+        log('rejected: recipient name missing for order_po %s', ordersWithoutRecipientName.join(', '));
+        return res.status(400).json({
+          statusCode: 400,
+          status: false,
+          message: `Recipient name is required. Missing for order(s): ${ordersWithoutRecipientName.join(', ')}`,
+          invalid_order_pos: ordersWithoutRecipientName,
+        });
+      }
 
       // Existing pending orders for this account, via list_pending_orders (replaces the raw SQL
       // SELECT on fwAPI_FULFILLMENTS). Used only for de-duplication by `order_po|source`, so the
@@ -1053,6 +1080,7 @@ exports.uploadOrdersToLocalDatabaseShopify = async (req, res) => {
         order.submittedAt = null;
         // order.source = uploadedFromAppName;
         ensureOrderItemsValidForSave(order);
+        ensureRecipientNameValidForSave(order);
         ensureValidOrderKey(order);
         const savePayload = {
           orders: [sanitizeOrderStringsForFinerWorks(order)],
@@ -1160,6 +1188,7 @@ function prepareOrderForPendingSave(order) {
   }
   ensureValidOrderKey(orderToSave);
   ensureOrderItemsValidForSave(orderToSave);
+  ensureRecipientNameValidForSave(orderToSave);
   return orderToSave;
 }
 
@@ -1245,6 +1274,57 @@ function ensureOrderItemsValidForSave(order) {
     }
   }
   return order;
+}
+
+/**
+ * save_pending_orders rejects a recipient without last_name ("The last_name field is required.").
+ * Marketplaces don't always split the buyer's name — e.g. an Etsy buyer named just "Zenith"
+ * arrives via Shippo as first_name "Zenith", last_name "". Fill in the missing half so the order
+ * can still be staged:
+ *  - last_name empty, first_name has several words → last word becomes last_name
+ *    ("Mary Ann Smith" → "Mary Ann" / "Smith").
+ *  - last_name empty, first_name is one word → use it for both (a placeholder like "." would end
+ *    up printed on the shipping label).
+ *  - first_name empty, last_name set → same rules, mirrored.
+ *  - both empty → company_name for both. With no name at all the order is left as-is; the
+ *    import handlers reject those up front (findOrdersWithoutRecipientName).
+ */
+function ensureRecipientNameValidForSave(order) {
+  const recipient = order?.recipient;
+  if (!recipient || typeof recipient !== "object") return order;
+  const first = String(recipient.first_name ?? "").trim();
+  const last = String(recipient.last_name ?? "").trim();
+  if (first && last) return order;
+
+  const personName = first || last;
+  const fallbackName = personName || String(recipient.company_name ?? "").trim();
+  if (!fallbackName) {
+    log("save_pending_orders: order_po %s has no recipient name or company name", order.order_po);
+    return order;
+  }
+  const parts = fallbackName.split(/\s+/);
+  if (personName && parts.length > 1) {
+    recipient.last_name = parts.pop();
+    recipient.first_name = parts.join(" ");
+  } else {
+    // Single-word name, or only a company name (not split, it's a business name).
+    recipient.first_name = fallbackName;
+    recipient.last_name = fallbackName;
+  }
+  log("save_pending_orders: order_po %s was missing part of the recipient name; filled it in", order.order_po);
+  return order;
+}
+
+/** order_pos whose recipient has no first name, last name or company name, so
+ * ensureRecipientNameValidForSave has nothing to fill the name from. */
+function findOrdersWithoutRecipientName(orders) {
+  if (!Array.isArray(orders)) return [];
+  return orders
+    .filter((o) => {
+      const r = o?.recipient || {};
+      return ![r.first_name, r.last_name, r.company_name].some((v) => String(v ?? "").trim());
+    })
+    .map((o) => o?.order_po ?? "(no order_po)");
 }
 
 /**
