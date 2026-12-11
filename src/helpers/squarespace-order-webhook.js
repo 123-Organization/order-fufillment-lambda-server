@@ -265,7 +265,7 @@ function transformSquarespaceOrderToFinerWorksPayload(order, { shippingOptions =
     custom_data_1: order?.id ? String(order.id) : null,
     custom_data_2: order?.orderNumber != null ? String(order.orderNumber) : null,
     custom_data_3: null,
-    source: 'squarespace',
+    source: 'Squarespace',
   };
 }
 
