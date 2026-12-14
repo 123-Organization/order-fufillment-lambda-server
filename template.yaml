@@ -133,7 +133,7 @@ Resources:
   OrderFullFillmentServerLessDevServerAgain:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: OrderFullFillmentServerLessDevServerV2Againdev
+      FunctionName: OrderFullFillmentServerLessDevServerV2Againdev-node24-test
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
       Runtime: nodejs24.x
@@ -440,7 +440,7 @@ Resources:
   OrderFullFillmentServerLessDevServerV2Again:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: OrderFullFillmentServerLessDevServerV3Againdev
+      FunctionName: OrderFullFillmentServerLessDevServerV3Againdev-node24-test
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
       Runtime: nodejs24.x
@@ -781,7 +781,7 @@ Resources:
   OrderFullFillmentServerLessDevServerAgainNew:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: OrderFullFillmentServerLessDevServerAgainNew
+      FunctionName: OrderFullFillmentServerLessDevServerAgainNew-node24-test
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
       Runtime: nodejs24.x
@@ -964,7 +964,7 @@ Resources:
   OrderFullFillmentServerLessDevServerMarketplaces:
     Type: AWS::Serverless::Function
     Properties:
-      FunctionName: OrderFullFillmentServerLessDevServerMarketplaces
+      FunctionName: OrderFullFillmentServerLessDevServerMarketplaces-node24-test
       Handler: lambda.handler
       Role: !GetAtt MyLambdaExecutionRole.Arn
       Runtime: nodejs24.x
