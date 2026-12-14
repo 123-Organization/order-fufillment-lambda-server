@@ -573,6 +573,12 @@ Resources:
             RestApiId: !Ref ProdApiGateway
             Method: POST
             Path: "/api/shopify/disconnectShopifyFromOfa"
+        ShopifyRefreshToken:
+          Type: Api
+          Properties:
+            RestApiId: !Ref ProdApiGateway
+            Method: POST
+            Path: "/api/shopify/refresh-token"
         CreateWebhookForOrderCreate :
           Type: Api
           Properties:

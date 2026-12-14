@@ -10,7 +10,7 @@ const { viewOrderDetails, viewAllOrders, updateOrderByProductSkuCode, createNewO
 const { listShippingOptions, listShippingOptionsV2, listShippingOptionsV3 } = require('./shipping-options');
 const { getUserPaymentToken, getCompanyInfo } = require('./payment-token');
 const { updateUserInformation } = require('./userInformation');
-const { handleShopifyAuth, handleShopifyCallback, handleShopifyInstall, handleShopifyDisconnect, disconnectShopifyFromOfa } = require('./shopify-auth');
+const { handleShopifyAuth, handleShopifyCallback, handleShopifyInstall, handleShopifyDisconnect, disconnectShopifyFromOfa, refreshShopifyToken } = require('./shopify-auth');
 const { handleSquarespaceAuth, handleSquarespaceCallback, refreshSquarespaceToken } = require('./squarespace-auth');
 const { handleSquareAuth, handleSquareCallback, refreshSquareToken, handleSquareDisconnect } = require('./square-auth');
 const { getSquareOrders, getSquareOrderById, fulfillSquareOrderWithTrackingInfo } = require('./square-orders');
@@ -117,6 +117,7 @@ app.post('/wix/order-by-number', asyncHandler(getWixOrderByNumber));
 app.post('/wix/fulfill-order', asyncHandler(fulfillWixOrderWithTrackingInfo));
 app.post('/shopify/disconnect', asyncHandler(handleShopifyDisconnect));
 app.post('/shopify/disconnectShopifyFromOfa', asyncHandler(disconnectShopifyFromOfa));
+app.post('/shopify/refresh-token', asyncHandler(refreshShopifyToken));
 app.post('/stores/disconnect', asyncHandler(disconnectStoreBySlug));
 app.post('/shopify/orders', asyncHandler(getShopifyOrders));
 app.post('/squarespace/orders', asyncHandler(getSquarespaceOrders));
