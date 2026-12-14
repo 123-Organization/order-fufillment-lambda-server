@@ -368,9 +368,50 @@ const handleShopifyInstall = async (req, res) => {
 };
 
 /**
+ * Uninstalls the FinerWorks app from the merchant's Shopify store with the store's own offline
+ * token (GraphQL Admin `appUninstall`: no arguments, an app can only uninstall itself).
+ *
+ * Why: if OFA only forgets the token, the app stays installed in Shopify, and the next
+ * "Connect Shopify" from OFA opens the already-installed app instead of running the install
+ * flow, so OFA never receives a token and keeps showing "not connected". Uninstalling on
+ * disconnect makes the next connect a fresh install.
+ *
+ * Returns { status } — 'uninstalled' | 'not_installed' (token already invalid, e.g. the merchant
+ * uninstalled it themselves) | 'failed' (with detail). Never throws.
+ */
+async function uninstallShopifyApp(shop, accessToken) {
+  const version = process.env.SHOPIFY_UNINSTALL_API_VERSION || '2026-10';
+  try {
+    const r = await axios.post(
+      `https://${shop}/admin/api/${version}/graphql.json`,
+      { query: 'mutation AppUninstall { appUninstall { app { id } userErrors { field message code } } }' },
+      {
+        headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
+        timeout: 20000,
+        validateStatus: () => true,
+      }
+    );
+    const gqlErrors = Array.isArray(r.data?.errors) ? r.data.errors.map((e) => e?.message).join('; ') : null;
+    if (r.status === 401 || r.status === 403 || r.status === 404 || /invalid api key or access token|unrecognized login|wrong password/i.test(gqlErrors || String(r.data?.errors || ''))) {
+      return { status: 'not_installed', httpStatus: r.status };
+    }
+    const payload = r.data?.data?.appUninstall;
+    const userErrors = Array.isArray(payload?.userErrors) ? payload.userErrors : [];
+    if (r.status >= 200 && r.status < 300 && payload && userErrors.length === 0) {
+      return { status: 'uninstalled', appId: payload.app?.id || null };
+    }
+    return { status: 'failed', httpStatus: r.status, error: gqlErrors || userErrors.map((e) => e?.message).join('; ') || 'Unexpected Shopify response' };
+  } catch (err) {
+    return { status: 'failed', httpStatus: err?.response?.status || null, error: err?.message || 'Unknown error' };
+  }
+}
+
+/**
  * Shopify disconnection: fetches user info, finds Shopify in connections array,
- * replaces that entire connection object with a disconnected placeholder, then calls UPDATE_INFO.
- * Expects body: { account_key: string }
+ * uninstalls the FinerWorks app from the store (see uninstallShopifyApp), then replaces the
+ * connection object with a disconnected placeholder and calls UPDATE_INFO.
+ * Expects body: { account_key: string, keep_app_installed?: boolean }
+ *   keep_app_installed: true skips the Shopify uninstall and only clears OFA's copy (old behaviour).
  */
 const handleShopifyDisconnect = async (req, res) => {
   try {
@@ -413,6 +454,34 @@ const handleShopifyDisconnect = async (req, res) => {
       });
     }
 
+    // Uninstall the app from the store first, while OFA still holds the store's token.
+    const keepAppInstalled = req.body?.keep_app_installed === true || req.body?.keep_app_installed === 'true';
+    const existingConn = connections[shopifyIndex];
+    const { storeName, access_token } = resolveShopifyCredentials(null, existingConn, parseConnectionData(existingConn?.data));
+    const shopDomain = normalizeShopDomain(storeName);
+    let shopifyUninstall;
+    if (keepAppInstalled) {
+      shopifyUninstall = { status: 'skipped', reason: 'keep_app_installed' };
+    } else if (!existingConn?.id || !access_token || !shopDomain || !SHOP_DOMAIN_RE.test(shopDomain)) {
+      shopifyUninstall = { status: 'skipped', reason: 'no_stored_token_or_shop' };
+    } else {
+      shopifyUninstall = await uninstallShopifyApp(shopDomain, access_token);
+    }
+    if (shopifyUninstall.status === 'failed') {
+      console.error(JSON.stringify({
+        level: 'ERROR',
+        platform: 'shopify',
+        source: 'shopify_api',
+        function: 'handleShopifyDisconnect',
+        account_key: account_key || 'unknown',
+        shop: shopDomain || 'unknown',
+        httpStatus: shopifyUninstall.httpStatus || null,
+        message: 'Shopify app uninstall failed; OFA connection is still cleared, the merchant may need to uninstall the app in Shopify admin before reconnecting',
+        detail: shopifyUninstall.error || null,
+        timestamp: new Date().toISOString()
+      }));
+    }
+
     // Replace the entire Shopify connection object with a disconnected placeholder
     const disconnectedShopify = {
       name: 'Shopify',
@@ -441,7 +510,7 @@ const handleShopifyDisconnect = async (req, res) => {
       function: 'handleShopifyDisconnect',
       operation: 'Shopify disconnected successfully',
       account_key: account_key || 'unknown',
-      result: { disconnected: true },
+      result: { disconnected: true, shop: shopDomain || null, shopifyUninstall: shopifyUninstall.status },
       timestamp: new Date().toISOString()
     });
     console.log(successLog);
@@ -449,6 +518,10 @@ const handleShopifyDisconnect = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'Shopify disconnected successfully',
+      shopify_uninstall: shopifyUninstall,
+      ...(shopifyUninstall.status === 'failed'
+        ? { warning: 'The app could not be uninstalled from the Shopify store. Uninstall it in Shopify admin (Settings > Apps) before reconnecting.' }
+        : {}),
       connections,
     });
   } catch (error) {
