@@ -5,6 +5,7 @@ const { getWixOrders, getWixOrderByNumber } = require('./wix-orders');
 const { getSquarespaceOrders, getSquarespaceOrderByNumber } = require('./squarespace-orders');
 const { getTiktokOrders, getTiktokOrderById } = require('./tiktok-orders');
 const { getEbayOrders, getEbayOrderById } = require('./ebay-orders');
+const { getBigcommerceOrders, getBigcommerceOrderById } = require('./bigcommerce-orders');
 
 const log = debug('app:unifiedOrders');
 
@@ -88,6 +89,20 @@ const IMPLEMENTED_PLATFORMS = {
         Array.isArray(body?.orders)
           ? { count: body?.count ?? body.orders.length, orders: body.orders }
           : { order: body?.order || null },
+    },
+  },
+  bigcommerce: {
+    list: {
+      handler: getBigcommerceOrders,
+      normalize: (body) => ({
+        count: body?.count ?? (Array.isArray(body?.orders) ? body.orders.length : 0),
+        orders: body?.orders || [],
+        extra: { page: body?.page, limit: body?.limit },
+      }),
+    },
+    single: {
+      handler: getBigcommerceOrderById,
+      normalize: (body) => ({ order: body?.order || null }),
     },
   },
   ebay: {

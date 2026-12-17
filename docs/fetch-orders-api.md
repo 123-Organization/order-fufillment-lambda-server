@@ -10,6 +10,7 @@ One endpoint for fetching orders from connected e-commerce platforms.
 |---|---|
 | `wix` | Supported |
 | `squarespace` | Supported |
+| `bigcommerce` | Supported. List mode takes `startDate`, `endDate`, `status_id`, `page`, `limit` (max 250), `fetch_all`, `include_details`. Single mode takes `order_id` (a `BC` prefix is accepted). |
 | `square` | Not yet. Returns `501`. Use `POST /api/square/orders` for now. |
 | `shopify` | Not yet. Returns `501`. Use `POST /api/shopify/orders` for now. |
 | `etsy`, `woocommerce` | Not yet. Returns `501`. |
