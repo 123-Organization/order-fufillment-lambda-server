@@ -6,13 +6,14 @@ const log = debug('app:shopifyAuth');
 const { sendApiError } = require('../helpers/api-error');
 const { validateAccountKey } = require('../validators/accountKey.validator');
 const { normalizeShopDomain, resolveShopifyCredentials } = require('../helpers/shopify-webhook-api');
+const { normalizeMyshopifyDomain, safeEqual } = require('../helpers/shopify-security');
 
 require('dotenv').config();
 
 const validateHmac = (query) => {
   // Remove the HMAC from the query parameters
   const { hmac, ...restParams } = query;
-  if (!hmac) return false;
+  if (!hmac || !process.env.SHOPIFY_CLIENT_SECRET) return false;
 
   // Sort and combine the remaining parameters
   const sortedParams = Object.keys(restParams)
@@ -26,11 +27,8 @@ const validateHmac = (query) => {
     .update(sortedParams)
     .digest('hex');
 
-  // Compare the calculated HMAC with the one from the query
-  return crypto.timingSafeEqual(
-    Buffer.from(hmac),
-    Buffer.from(calculatedHmac)
-  );
+  // Constant-time compare that returns false (instead of throwing) on a length mismatch
+  return safeEqual(String(hmac), calculatedHmac);
 };
 
 const handleShopifyAuth = async (req, res) => {
@@ -66,7 +64,7 @@ const handleShopifyAuth = async (req, res) => {
       code: code
     });
 
-    console.log('Shopify Access Token:', response.data.access_token);
+    log('Shopify OAuth token received for shop=%s present=%s', shop, Boolean(response?.data?.access_token));
     const successLog = JSON.stringify({
       level: 'INFO',
       platform: 'shopify',
@@ -86,7 +84,7 @@ const handleShopifyAuth = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Shopify auth error:', error);
+    log('Shopify auth error: %s', error?.message);
     const errorJson = JSON.stringify({
       level: 'ERROR',
       platform: 'shopify',
@@ -122,10 +120,9 @@ const handleShopifyCallback = async (req, res) => {
       queryParams.expiring_token = Boolean(queryParams.refresh_token);
     }
     // delete queryParams.shop_info;
-    console.log("queryParams=======", queryParams);
+    log('handleShopifyCallback shop=%s token_present=%s', queryParams?.shop, Boolean(queryParams?.access_token));
 
     const getInformation = await finerworksService.GET_INFO({ account_key: account_key });
-    console.log("getInformation=======", getInformation.user_account.connections);
     const connections = getInformation.user_account.connections;
     if (connections === null) {
       const payloadForCompanyInformation = {
@@ -141,7 +138,6 @@ const handleShopifyCallback = async (req, res) => {
         account_key: account_key,
         connections: connections2
       };
-      console.log("payloadForCompanyInformation=======>>>>", payloadForCompanyInformationv2);
       await finerworksService.UPDATE_INFO(payloadForCompanyInformationv2);
       const newConnSuccessLog = JSON.stringify({
         level: 'INFO',
@@ -162,12 +158,10 @@ const handleShopifyCallback = async (req, res) => {
       });
     }
     const filteredConnections = connections.filter(conn => conn.name === 'Shopify');
-    console.log("filteredConnections=======", filteredConnections);
     if (filteredConnections.length > 0) {
       const shopifyIndex = connections.findIndex(conn => conn.name === 'Shopify');
       if (shopifyIndex !== -1) {
         connections.splice(shopifyIndex, 1);
-        console.log("Removed Shopify connection:", connections);
         await finerworksService.UPDATE_INFO({ account_key: account_key, connections: connections });
         const payloadForCompanyInformation = {
 
@@ -182,7 +176,6 @@ const handleShopifyCallback = async (req, res) => {
           account_key: account_key,
           connections: connections
         };
-        console.log("payloadForCompanyInformation=======>>>>", payloadForCompanyInformationv2);
         await finerworksService.UPDATE_INFO(payloadForCompanyInformationv2);
 
 
@@ -219,7 +212,6 @@ const handleShopifyCallback = async (req, res) => {
         account_key: account_key,
         connections: connections
       };
-      console.log("payloadForCompanyInformation=======>>>>", payloadForCompanyInformationv2);
       await finerworksService.UPDATE_INFO(payloadForCompanyInformationv2);
       const addedConnSuccessLog = JSON.stringify({
         level: 'INFO',
@@ -322,7 +314,6 @@ const handleShopifyInstall = async (req, res) => {
       `scope=${encodeURIComponent(scopes)}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
       `state=${state}`;
-    console.log("authUrl==========", authUrl);
     console.log(`Redirecting to Shopify OAuth for shop: ${shopDomain}`);
 
     // Redirect user to Shopify authorization page
@@ -471,12 +462,6 @@ const handleShopifyDisconnect = async (req, res) => {
       data: null,
     };
 
-    // const disconnectedShopify = {
-    //     name: 'Shopify',
-    //     id: "shpua_21b9a9a7ddd62df22cd585137b03d010",
-    //     data: "{\"shop\":\"finerworks-dev-3.myshopify.com\",\"access_token\":\"shpua_21b9a9a7ddd62df22cd585137b03d010\"}"
-    // };
-
     connections[shopifyIndex] = disconnectedShopify;
 
     await finerworksService.UPDATE_INFO({
@@ -524,6 +509,20 @@ const handleShopifyDisconnect = async (req, res) => {
   }
 };
 
+/** Reads the shop domain saved on a Shopify connection ({ data: '{"shop": "..."}' }). */
+const shopFromConnection = (conn) => {
+  if (!conn || conn.data == null) return null;
+  let data = conn.data;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch (_e) {
+      return null;
+    }
+  }
+  return normalizeMyshopifyDomain(data?.shop || data?.storeName || null);
+};
+
 /**
  * Disconnect Shopify from OFA: first calls shopify.finerworks.com disconnect API;
  * if it returns success, updates user connections so Shopify has id and data set to null.
@@ -538,13 +537,28 @@ const disconnectShopifyFromOfa = async (req, res) => {
     if (!account_key) {
       return sendApiError(res, 400, 'Missing required parameter: account_key');
     }
-    console.log('hello');
+
+    const requestedShop = normalizeMyshopifyDomain(storeName);
+    if (!requestedShop) {
+      return sendApiError(res, 400, 'Invalid storeName. Expected shopname or shopname.myshopify.com');
+    }
+
+    // Ownership check BEFORE the remote disconnect: the store must be the Shopify store saved on
+    // this account's connection. Otherwise anyone could disconnect any store by name.
+    const getInformation = await finerworksService.GET_INFO({ account_key });
+    const connections = JSON.parse(JSON.stringify(getInformation?.user_account?.connections || []));
+    const shopifyIndex = connections.findIndex((conn) => conn && conn.name === 'Shopify');
+    const connectedShop = shopifyIndex === -1 ? null : shopFromConnection(connections[shopifyIndex]);
+    if (!connectedShop || connectedShop !== requestedShop) {
+      log('disconnectShopifyFromOfa refused: store not connected to account');
+      return sendApiError(res, 403, 'This Shopify store is not connected to this account');
+    }
 
     let disconnectResponse;
     try {
       disconnectResponse = await axios.post(
         'https://shopify.finerworks.com/api/disconnect',
-        { shop: storeName, secret: process.env.SECRET },
+        { shop: requestedShop, secret: process.env.SECRET },
         { headers: { 'Content-Type': 'application/json' } }
       );
     } catch (disconnectErr) {
@@ -564,16 +578,11 @@ const disconnectShopifyFromOfa = async (req, res) => {
       log('Formatted error in disconnectShopifyFromOfa: %s', errorJson);
       throw disconnectErr;
     }
-    console.log('disconnectResponse===', disconnectResponse);
     const success = disconnectResponse?.data?.success === true;
     if (!success) {
       return sendApiError(res, 400, 'Disconnect API did not return success');
     }
 
-    const getInformation = await finerworksService.GET_INFO({ account_key });
-    const connections = JSON.parse(JSON.stringify(getInformation?.user_account?.connections || []));
-
-    const shopifyIndex = connections.findIndex((conn) => conn && conn.name === 'Shopify');
     if (shopifyIndex === -1) {
       const noLocalLog = JSON.stringify({
         level: 'INFO',
