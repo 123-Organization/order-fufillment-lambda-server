@@ -902,6 +902,60 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/bigcommerce/disconnect"
+        BigcommerceClaim:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/claim"
+        BigcommerceSyncProducts:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/sync-products"
+        BigcommerceOrders:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/orders"
+        BigcommerceOrderById:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/order-by-id"
+        BigcommerceFulfillOrder:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/fulfill-order"
+        BigcommerceRegisterWebhook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/register-webhook"
+        BigcommerceListWebhooks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/bigcommerce/list-webhooks"
+        BigcommerceDeleteWebhook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: DELETE
+            Path: "/api/bigcommerce/delete-webhook"
+        BigcommerceOrderCreateWebhook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/webhooks/bigcommerce/order-create"
         TiktokAuthStart:
           Type: Api
           Properties:
