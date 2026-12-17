@@ -1,5 +1,6 @@
 const { Router } = require('express');
 const asyncHandler = require('../middleware/async-handler');
+const { requireShopifyWebhookHmac } = require('../helpers/shopify-security');
 const { updateCompanyInformation } = require('./update-company-information');
 const { getCompanyInformation } = require('./get-company-information');
 const { getClientToken, addPaymentCard, createCustomer, getFullCustomerDetails, getFullCustomerDetailsV2, processVaultedPaymentToken, removePaymentCard } = require('./payment-information');
@@ -135,7 +136,7 @@ app.post('/squarespace/sync-products-v2', asyncHandler(syncSquarespaceProductsV2
 app.post('/shopify/carrier-service', asyncHandler(createShopifyCarrierService));
 app.get('/shopify/carrier-services', asyncHandler(listShopifyCarrierServices));
 app.delete('/shopify/carrier-service', asyncHandler(deleteShopifyCarrierService));
-app.post('/shopify/carrier-service/callback', asyncHandler(shopifyCarrierServiceCallback));
+app.post('/shopify/carrier-service/callback', requireShopifyWebhookHmac, asyncHandler(shopifyCarrierServiceCallback));
 app.post('/shopify/create-us-ca-shipping-profile', asyncHandler(createUsCanadaShippingProfile));
 app.post('/shopify/register-webhook', asyncHandler(registerShopifyWebhook));
 app.post('/shopify/register-webhook-order-create', asyncHandler(registerShopifyOrderCreateWebhook));
@@ -166,8 +167,8 @@ app.post('/bigcommerce/list-webhooks', asyncHandler(listBigcommerceWebhooks));
 app.delete('/bigcommerce/delete-webhook', asyncHandler(deleteBigcommerceWebhook));
 
 // Shopify webhooks (called by Shopify)
-app.post('/webhooks/product-delete', asyncHandler(shopifyProductDeleteWebhook));
-app.post('/webhooks/orders-create', asyncHandler(shopifyOrdersCreateWebhook));
+app.post('/webhooks/product-delete', requireShopifyWebhookHmac, asyncHandler(shopifyProductDeleteWebhook));
+app.post('/webhooks/orders-create', requireShopifyWebhookHmac, asyncHandler(shopifyOrdersCreateWebhook));
 app.post('/webhooks/squarespace/order-create', asyncHandler(squarespaceOrderCreateWebhook));
 app.post('/webhooks/square/order-create', asyncHandler(squareOrderCreateWebhook));
 app.post('/webhooks/bigcommerce/order-create', asyncHandler(bigcommerceOrderCreateWebhook));

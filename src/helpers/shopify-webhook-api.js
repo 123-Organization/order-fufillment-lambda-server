@@ -1,4 +1,5 @@
 const axios = require('axios');
+const { normalizeMyshopifyDomain } = require('./shopify-security');
 
 const WEBHOOK_SUBSCRIPTION_CREATE_MUTATION = `
   mutation webhookSubscriptionCreate($topic: WebhookSubscriptionTopic!, $webhookSubscription: WebhookSubscriptionInput!) {
@@ -17,13 +18,9 @@ const WEBHOOK_SUBSCRIPTION_CREATE_MUTATION = `
   }
 `;
 
+// Only *.myshopify.com hosts; anything else returns null (see helpers/shopify-security.js).
 function normalizeShopDomain(shopInput) {
-  if (!shopInput) return null;
-  let shopDomain = String(shopInput).trim().toLowerCase();
-  if (!shopDomain.includes('.')) {
-    shopDomain = `${shopDomain}.myshopify.com`;
-  }
-  return shopDomain;
+  return normalizeMyshopifyDomain(shopInput);
 }
 
 function mapWebhookTopicToGraphql(topic) {
@@ -63,6 +60,11 @@ function shopifyHeaders(accessToken) {
  * GraphQL `errors`, and (when `payloadKey` is given) on that mutation's userErrors.
  */
 async function shopifyGraphql(accessToken, shopDomain, query, variables = {}, { payloadKey = null } = {}) {
+  if (!normalizeMyshopifyDomain(shopDomain)) {
+    const err = new Error('Invalid storeName. Expected shopname or shopname.myshopify.com');
+    err.status = 400;
+    throw err;
+  }
   const endpoint = `https://${shopDomain}/admin/api/${shopifyApiVersion()}/graphql.json`;
   const resp = await axios.post(
     endpoint,

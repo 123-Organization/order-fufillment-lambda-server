@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const finerworksService = require('../helpers/finerworks-service');
 const debug = require('debug');
 const { sendApiError } = require('../helpers/api-error');
-const { logIncomingRequest, redactAndTruncate } = require('../helpers/request-log');
+const { logIncomingRequest } = require('../helpers/request-log');
 const {
   shopifyGraphql,
   legacyIdFromGid,
@@ -11,22 +11,12 @@ const {
   listShopifyWebhooks: listShopifyWebhookSubscriptions,
   deleteShopifyWebhook: deleteShopifyWebhookSubscription,
 } = require('../helpers/shopify-webhook-api');
+const { normalizeMyshopifyDomain } = require('../helpers/shopify-security');
 const log = debug('app:shopifyOrders');
 
-const normalizeShopDomain = (shopInput) => {
-  if (!shopInput) return null;
-  let shopDomain = shopInput.trim().toLowerCase();
-  if (!shopDomain.includes('.')) {
-    shopDomain = `${shopDomain}.myshopify.com`;
-  }
-  if (!shopDomain.endsWith('.myshopify.com')) {
-    // If user passed full domain that isn't myshopify subdomain, keep as-is
-    // but most Shopify Admin API calls expect *.myshopify.com
-    // We'll assume provided input is correct in that case
-    return shopDomain;
-  }
-  return shopDomain;
-};
+// Only *.myshopify.com hosts are accepted; anything else returns null so an access token is never
+// sent to a caller-supplied domain (see helpers/shopify-security.js).
+const normalizeShopDomain = (shopInput) => normalizeMyshopifyDomain(shopInput);
 
 /** Match Shopify shipping line to a shipping option id. Sets code to option.id (never shipping_code).
  *  Tries: (1) title vs shipping_method, (2) Shopify carrier code (edge.node.code) vs shipping_code. */
@@ -3150,7 +3140,6 @@ const fetchOrderByName = async ({ shopDomain, accessToken, apiVersion, orderName
   let shippingOptions;
   try {
     resp = await axios.post(endpoint, { query, variables: {} }, { headers });
-    console.log('resp==========', resp.data);
     shippingOptions = await finerworksService.SHIPPING_OPTIONS_LIST();
     console.log('shippingOptions=====>>>>', shippingOptions);
   } catch (err) {
@@ -4366,17 +4355,35 @@ const updateOrderFulfillmentStatus = async (req, res) => {
       req.query?.orderName ||
       req.query?.name;
 
-    // Allow status and access token via query params as well (for webhook-style usage)
+    // Legacy: status URLs already stored on older FinerWorks orders still carry ?access_token=.
+    // New URLs (see shopifyOrdersCreateWebhook) don't; the token is then looked up by shop and the
+    // caller's account_key must be the account that owns that shop.
     if (!accessToken) {
       accessToken = req.query?.access_token || req.query?.token;
     }
+    const requestAccountKey = req.body?.account_key || req.query?.account_key;
+    if (!accessToken) {
+      const lookupShop = normalizeShopDomain(storeName);
+      if (!lookupShop || !requestAccountKey) {
+        return sendApiError(res, 400, "Missing required parameters: storeName and account_key");
+      }
+      let accountInfo = null;
+      try {
+        accountInfo = await fetchAccountInfoByShopDomain(lookupShop);
+      } catch (lookupErr) {
+        log('update-fulfillment-status account-info lookup failed: %s', lookupErr?.message);
+        return sendApiError(res, 502, "Could not look up Shopify account for store");
+      }
+      if (!accountInfo?.access_token || String(accountInfo.account_key || '') !== String(requestAccountKey)) {
+        return sendApiError(res, 403, "account_key does not match this Shopify store");
+      }
+      accessToken = String(accountInfo.access_token);
+    }
     const selectOrderId = {
       order_pos: [orderNumber],
-      account_key: req.query?.account_key,
+      account_key: requestAccountKey,
     };
-    console.log('selectOrderId=================>>>>>>>>>>>', selectOrderId);
     const orderStatusData = await finerworksService.GET_ORDER_STATUS(selectOrderId);
-    console.log('orderStatusData=================>>>>>>>>>>>', orderStatusData);
 
     const statusValue =
       req.body?.status || req.query?.status || orderStatusData.orders[0].order_status_label;
@@ -5918,28 +5925,16 @@ const shopifyCarrierServiceCallback = async (req, res) => {
       });
     }
 
-    // Resolve the account for the shop that is asking for rates. Shopify identifies it in the
-    // X-Shopify-Shop-Domain header; the shop-less lookup is only a fallback when the header is
-    // missing (it returns one fixed account, so with several shops it would price checkout
-    // against the wrong account).
-    const shopDomain = normalizeShopDomain(
-      String(req.headers['x-shopify-shop-domain'] || req.query?.shop || '').trim()
-    );
+    // Resolve the account for the shop that is asking for rates. The shop comes only from the
+    // X-Shopify-Shop-Domain header (verified by requireShopifyWebhookHmac); there is no shop-less
+    // fallback, because that returned one fixed account for every caller.
+    const shopDomain = normalizeShopDomain(String(req.headers['x-shopify-shop-domain'] || '').trim());
+    if (!shopDomain) {
+      return res.status(400).json({ error: 'Missing or invalid X-Shopify-Shop-Domain header' });
+    }
     let accountKey = null;
     try {
-      let accountInfo = null;
-      if (shopDomain) {
-        accountInfo = await fetchAccountInfoByShopDomain(shopDomain);
-      } else {
-        console.warn(JSON.stringify({
-          level: 'WARN',
-          platform: 'shopify',
-          function: 'shopifyCarrierServiceCallback',
-          message: 'No X-Shopify-Shop-Domain header on carrier rate request; using shop-less account lookup',
-          timestamp: new Date().toISOString(),
-        }));
-        accountInfo = await fetchAccountInfoByShop();
-      }
+      const accountInfo = await fetchAccountInfoByShopDomain(shopDomain);
       log('carrier-service/callback shop=%s account-info success=%s', shopDomain || 'none', accountInfo?.success);
       if (accountInfo?.success === true && accountInfo?.account_key) {
         accountKey = String(accountInfo.account_key);
@@ -6750,43 +6745,34 @@ const fetchOrderById = async ({ shopDomain, accessToken, apiVersion, orderId }) 
 const ACCOUNT_INFO_URL =
   process.env.SHOPIFY_ACCOUNT_INFO_URL || 'https://shopify.finerworks.com/api/account-info';
 
-const ACCOUNT_INFO_SECRET = 'XSiLA7OpH5RdUsljgBD9VaJ1kr6euQz3F4Ny0Iq2tcCEnoYG';
+// Shared secret for the shopify.finerworks.com account-info service. Read from env only — it
+// must never be committed. When set it is sent with every lookup.
+const ACCOUNT_INFO_SECRET = process.env.SHOPIFY_ACCOUNT_INFO_SECRET || null;
 
-const fetchAccountInfoByShop = async () => {
-  const resp = await axios.post(
-    ACCOUNT_INFO_URL,
-    { secret: ACCOUNT_INFO_SECRET },
-    {
-      headers: { 'Content-Type': 'application/json' },
-      timeout: 10000,
-    }
-  );
-  log('fetchAccountInfoByShop: response status=%s', resp.status);
-  return resp?.data || null;
+const accountInfoBody = (shop) => {
+  const body = { shop };
+  if (ACCOUNT_INFO_SECRET) body.secret = ACCOUNT_INFO_SECRET;
+  return body;
 };
 
 const fetchAccountInfoByShopV2 = async (shop) => {
-  const resp = await axios.post(
-    ACCOUNT_INFO_URL,
-    { shop: shop },
-    {
-      headers: { 'Content-Type': 'application/json' },
-      timeout: 10000,
-    }
-  );
-  log('fetchAccountInfoByShopV2: shop=%s response status=%s', shop, resp.status);
+  const shopDomain = normalizeShopDomain(shop);
+  if (!shopDomain) return null;
+  const resp = await axios.post(ACCOUNT_INFO_URL, accountInfoBody(shopDomain), {
+    headers: { 'Content-Type': 'application/json' },
+    timeout: 10000,
+  });
   return resp?.data || null;
 };
 
 /** Fetch account info (access_token, account_key) for a specific shop. Used by webhooks that have X-Shopify-Shop-Domain. */
 const fetchAccountInfoByShopDomain = async (shopDomain) => {
-  log('fetchAccountInfoByShopDomain: shop=%s', shopDomain);
-  if (!shopDomain) return null;
-  const resp = await axios.post(
-    ACCOUNT_INFO_URL,
-    { shop: shopDomain },
-    { headers: { 'Content-Type': 'application/json' }, timeout: 10000 }
-  );
+  const normalized = normalizeShopDomain(shopDomain);
+  if (!normalized) return null;
+  const resp = await axios.post(ACCOUNT_INFO_URL, accountInfoBody(normalized), {
+    headers: { 'Content-Type': 'application/json' },
+    timeout: 10000,
+  });
   return resp?.data || null;
 };
 
@@ -6972,16 +6958,10 @@ const shopifyOrdersCreateWebhook = async (req, res) => {
     const apiVersion = process.env.SHOPIFY_API_VERSION || '2025-10';
     log('shopifyOrdersCreateWebhook hit');
 
-    const shopFromHeader =
-      req.headers['x-shopify-shop-domain'] ||
-      req.headers['X-Shopify-Shop-Domain'] ||
-      req.headers['X-Shopify-Shop-domain'] ||
-      req.body?.storeName ||
-      req.body?.shop;
-
-    const shopDomain = normalizeShopDomain(String(shopFromHeader || '').trim());
+    // Shop comes only from the signed request's header, never from the body.
+    const shopDomain = normalizeShopDomain(String(req.headers['x-shopify-shop-domain'] || '').trim());
     if (!shopDomain) {
-      return sendApiError(res, 400, "Missing X-Shopify-Shop-Domain header");
+      return sendApiError(res, 400, "Missing or invalid X-Shopify-Shop-Domain header");
     }
 
     const idRaw = req.body?.id ?? req.body?.admin_graphql_api_id ?? null;
@@ -6993,10 +6973,6 @@ const shopifyOrdersCreateWebhook = async (req, res) => {
     let accountInfo = null;
     try {
       accountInfo = await fetchAccountInfoByShopDomain(shopDomain);
-      log('accountInfo lookup by shop domain: %s', redactAndTruncate(accountInfo));
-      if (!accountInfo?.access_token) {
-        accountInfo = await fetchAccountInfoByShop();
-      }
     } catch (lookupErr) {
       log('account info fetch failed: %s', lookupErr?.message);
       return sendApiError(res, lookupErr);
@@ -7060,10 +7036,14 @@ const shopifyOrdersCreateWebhook = async (req, res) => {
     const transformedOrder = transformShopifyOrderToOrdersPayload(filteredOrder);
     const accountKey = accountInfo?.account_key ?? null;
 
-    const webhookOrderStatusUrlBase = `${resolveShopifyApiBaseUrl()}/api/shopify/update-fulfillment-status`;
+    // No access token in this URL: FinerWorks stores and logs it. update-fulfillment-status
+    // looks the token up by shop and checks account_key belongs to that shop instead.
+    const webhookOrderStatusUrlBase =
+      process.env.SHOPIFY_FULFILLMENT_STATUS_WEBHOOK_URL ||
+      `${resolveShopifyApiBaseUrl()}/api/shopify/update-fulfillment-status`;
     const webhookOrderStatusUrl = `${webhookOrderStatusUrlBase}?storeName=${encodeURIComponent(
       shopDomain
-    )}&access_token=${encodeURIComponent(accessToken)}&orderNumber=${encodeURIComponent(
+    )}&orderNumber=${encodeURIComponent(
       transformedOrder?.order_po ?? ''
     )}&account_key=${encodeURIComponent(accountKey ?? '')}`;
 
@@ -7078,7 +7058,7 @@ const shopifyOrdersCreateWebhook = async (req, res) => {
 
     let submitData = null;
     try {
-      log('Submitting order to FinerWorks: %s', JSON.stringify(finalPayload));
+      log('Submitting order to FinerWorks: shop=%s order_po=%s', shopDomain, transformedOrder?.order_po);
       // return res.status(200).json({
       //   // success: true,
       //   // message: 'Order submitted to FinerWorks',
@@ -7088,7 +7068,7 @@ const shopifyOrdersCreateWebhook = async (req, res) => {
       // });
 
       submitData = await finerworksService.SUBMIT_ORDERS(finalPayload);
-      log('FinerWorks SUBMIT_ORDERS response: %s', JSON.stringify(submitData));
+      log('FinerWorks SUBMIT_ORDERS response received');
 
       // After successful submission, mark the Shopify order as submittedToFinerWorks=true.
       try {
@@ -7145,13 +7125,10 @@ const shopifyOrdersCreateWebhook = async (req, res) => {
       return sendApiError(res, submitErr);
     }
 
+    // Shopify only needs a 2xx; don't echo the order payload (PII) or account_key back.
     return res.status(200).json({
       success: true,
-      orders: finalPayload.orders,
-      validate_only: finalPayload.validate_only,
-      payment_token: finalPayload.payment_token,
-      account_key: accountKey,
-      submitData,
+      order_po: transformedOrder?.order_po ?? null,
     });
   } catch (err) {
     const isShopifyError = err?.response?.config?.url?.includes('myshopify.com') || err?.config?.url?.includes('myshopify.com');
@@ -7178,18 +7155,11 @@ const shopifyProductDeleteWebhook = async (req, res) => {
     log('shopifyProductDeleteWebhook hit');
 
     // Shopify webhook headers (shop domain is here)
-    const shopFromHeader =
-      req.headers['x-shopify-shop-domain'] ||
-      req.headers['X-Shopify-Shop-Domain'] ||
-      req.headers['X-Shopify-Shop-domain'] ||
-      req.body?.storeName ||
-      req.body?.shop ||
-      req.query?.shop;
-
-    const shopDomain = normalizeShopDomain(String(shopFromHeader || '').trim());
+    // Shop comes only from the signed request's header, never from body/query.
+    const shopDomain = normalizeShopDomain(String(req.headers['x-shopify-shop-domain'] || '').trim());
     log('shopDomain=%s', shopDomain);
     if (!shopDomain) {
-      return sendApiError(res, 400, "Missing X-Shopify-Shop-Domain header");
+      return sendApiError(res, 400, "Missing or invalid X-Shopify-Shop-Domain header");
     }
 
     // Webhook payload product id (REST webhooks provide numeric id)
@@ -7206,7 +7176,7 @@ const shopifyProductDeleteWebhook = async (req, res) => {
     try {
       log('fetching account info');
       accountInfo = await fetchAccountInfoByShopV2(shopDomain);
-      log('accountInfo lookup by shop v2: %s', redactAndTruncate(accountInfo));
+      log('account info fetched success=%s', accountInfo?.success);
     } catch (lookupErr) {
       log('account info fetch failed status=%s message=%s', lookupErr?.response?.status || 500, lookupErr?.message);
       return sendApiError(res, lookupErr);
@@ -7221,7 +7191,6 @@ const shopifyProductDeleteWebhook = async (req, res) => {
       log('no account_key returned for shop');
       return sendApiError(res, 401, "No account_key returned for shop from account-info service");
     }
-    log('account_key=%s', accountKey);
 
     // List virtual inventory by Shopify product id (third_party_connections_filter).
     let listResp = null;
@@ -7232,7 +7201,6 @@ const shopifyProductDeleteWebhook = async (req, res) => {
         third_party_connections_filter: String(productId),
         account_key: accountKey,
       });
-      console.log('listResp===', listResp);
     } catch (listErr) {
       log('list virtual inventory failed message=%s', listErr?.message);
       return sendApiError(res, listErr);
@@ -7257,11 +7225,9 @@ const shopifyProductDeleteWebhook = async (req, res) => {
       success: true,
       topic: req.headers['x-shopify-topic'] || null,
       shopDomain: shopDomain || null,
-      account_key: accountKey,
       id: Number(productId),
       skus,
       virtualInventoryClear,
-      webhook_payload: req.body || null,
     });
   } catch (err) {
     const isFinerworksError = err?.response?.config?.url?.includes('finerworks.com') || err?.config?.url?.includes('finerworks.com');
