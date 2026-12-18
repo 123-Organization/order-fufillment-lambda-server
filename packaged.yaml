@@ -84,7 +84,7 @@ Resources:
         - ProdLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://orderfullfilmentprodbucketlambda/42e2c5f1b5249147df057dc81d66b55c
+      CodeUri: s3://orderfullfilmentprodbucketlambda/d019a2ada74ccaf2ccb8dcb84dff01a7
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -144,6 +144,13 @@ Resources:
               Ref: ProdApiGateway
             Method: GET
             Path: /api/get-customer-details
+        GetCustomerDetailsV2:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: ProdApiGateway
+            Method: GET
+            Path: /api/v2/get-customer-details
         UploadOrdersExcel:
           Type: Api
           Properties:
@@ -303,7 +310,7 @@ Resources:
         - ProdLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://orderfullfilmentprodbucketlambda/42e2c5f1b5249147df057dc81d66b55c
+      CodeUri: s3://orderfullfilmentprodbucketlambda/d019a2ada74ccaf2ccb8dcb84dff01a7
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -642,7 +649,7 @@ Resources:
         - ProdLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://orderfullfilmentprodbucketlambda/42e2c5f1b5249147df057dc81d66b55c
+      CodeUri: s3://orderfullfilmentprodbucketlambda/d019a2ada74ccaf2ccb8dcb84dff01a7
       MemorySize: 3008
       Timeout: 900
       Environment:
