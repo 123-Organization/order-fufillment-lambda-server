@@ -66,13 +66,14 @@ const {
   buildBigcartelOrderWebhookUrl,
 } = require('../helpers/bigcartel-order-webhook');
 const { resolveEbayAuth } = require('./ebay-auth');
+const { enableBigcommerceOrderSync, disableBigcommerceOrderSync } = require('./bigcommerce-webhooks');
 const { createEbayOrderSubscription, deleteEbayOrderSubscription } = require('../helpers/ebay-notifications');
 const { putEbayAccount, updateEbayAccountByAccountKey } = require('../helpers/ebay-accounts-dynamo');
 const debug = require('debug');
 const { sendApiError } = require('../helpers/api-error');
 const log = debug('app:platformOrderSync');
 
-const SUPPORTED_PLATFORMS = ['squarespace', 'wix', 'shopify', 'square', 'tiktok', 'bigcartel', 'ebay'];
+const SUPPORTED_PLATFORMS = ['squarespace', 'wix', 'shopify', 'square', 'tiktok', 'bigcartel', 'ebay', 'bigcommerce'];
 const TIKTOK_ORDER_SYNC_EVENT_TYPE = 'ORDER_STATUS_CHANGE';
 
 const SHOPIFY_ORDER_CREATE_WEBHOOK = {
@@ -602,6 +603,8 @@ function applyOrderSyncToConnection(conn, order_sync, dataPatch = {}) {
  *   — see bigcartel-order-webhook.js for the confidence caveat on this platform's webhook API).
  * eBay: subscribes the seller to the order notification topic (best effort) and flags the
  *   account for the scheduled eBay order check; disable removes both.
+ * BigCommerce: registers/removes the store's store/order/created + store/order/statusUpdated
+ *   webhooks (per account; orders are sent to FinerWorks once they reach a paid status).
  */
 exports.setPlatformOrderSync = async (req, res) => {
   try {
@@ -735,6 +738,19 @@ exports.setPlatformOrderSync = async (req, res) => {
         syncMessage = 'Big Cartel order webhook removed and order sync disabled';
         connections[idx] = applyOrderSyncToConnection(existingConn, false);
       }
+    } else if (connectionName === 'BigCommerce') {
+      if (order_sync) {
+        const result = await enableBigcommerceOrderSync(trimmedKey);
+        syncMessage = 'BigCommerce order webhooks registered successfully (orders sync to OFA once paid)';
+        connections[idx] = applyOrderSyncToConnection(existingConn, true, {
+          order_create_webhook_url: result.destination,
+          bigcommerce_webhook_ids: result.webhooks.map((w) => w.id).filter((id) => id != null),
+        });
+      } else {
+        await disableBigcommerceOrderSync(trimmedKey, existingData.bigcommerce_webhook_ids || []);
+        syncMessage = 'BigCommerce order webhooks removed and order sync disabled';
+        connections[idx] = applyOrderSyncToConnection(existingConn, false, { bigcommerce_webhook_ids: null });
+      }
     } else if (connectionName === 'eBay') {
       if (order_sync) {
         const result = await enableEbayOrderSync(trimmedKey, existingData);
@@ -794,7 +810,8 @@ exports.setPlatformOrderSync = async (req, res) => {
     const isTiktokError = err?.response?.config?.url?.includes('tiktok') || err?.config?.url?.includes('tiktok');
     const isBigcartelError = err?.response?.config?.url?.includes('bigcartel') || err?.config?.url?.includes('bigcartel');
     const isEbayError = /ebay\.com/i.test(err?.response?.config?.url || err?.config?.url || '');
-    const errorSource = isEbayError ? 'ebay_api' : isSquarespaceError ? 'squarespace_api' : (isShopifyError ? 'shopify_api' : (isWixError ? 'wix_api' : (isSquareError ? 'square_api' : (isTiktokError ? 'tiktok_api' : (isBigcartelError ? 'bigcartel_api' : (isFinerworksError ? 'finerworks_api' : 'lambda'))))));
+    const isBigcommerceError = /bigcommerce\.com/i.test(err?.response?.config?.url || err?.config?.url || '');
+    const errorSource = isBigcommerceError ? 'bigcommerce_api' : isEbayError ? 'ebay_api' : isSquarespaceError ? 'squarespace_api' : (isShopifyError ? 'shopify_api' : (isWixError ? 'wix_api' : (isSquareError ? 'square_api' : (isTiktokError ? 'tiktok_api' : (isBigcartelError ? 'bigcartel_api' : (isFinerworksError ? 'finerworks_api' : 'lambda'))))));
     const errorJson = JSON.stringify({
       level: 'ERROR',
       platform: req.body?.platform || req.query?.platform || 'unknown',
