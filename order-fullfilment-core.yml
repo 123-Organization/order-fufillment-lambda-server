@@ -201,6 +201,12 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: /api/order-submit-status
+        OrderSubmitStatusBulk:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: /api/order-submit-status-bulk
         IncreaseProductQuantity:
           Type: Api
           Properties:
