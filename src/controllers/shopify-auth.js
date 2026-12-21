@@ -4,13 +4,16 @@ const finerworksService = require("../helpers/finerworks-service");
 const debug = require('debug');
 const log = debug('app:shopifyAuth');
 const { sendApiError } = require('../helpers/api-error');
+const { validateAccountKey } = require('../validators/accountKey.validator');
+const { normalizeShopDomain, resolveShopifyCredentials } = require('../helpers/shopify-webhook-api');
+const { normalizeMyshopifyDomain, safeEqual } = require('../helpers/shopify-security');
 
 require('dotenv').config();
 
 const validateHmac = (query) => {
   // Remove the HMAC from the query parameters
   const { hmac, ...restParams } = query;
-  if (!hmac) return false;
+  if (!hmac || !process.env.SHOPIFY_CLIENT_SECRET) return false;
 
   // Sort and combine the remaining parameters
   const sortedParams = Object.keys(restParams)
@@ -24,11 +27,8 @@ const validateHmac = (query) => {
     .update(sortedParams)
     .digest('hex');
 
-  // Compare the calculated HMAC with the one from the query
-  return crypto.timingSafeEqual(
-    Buffer.from(hmac),
-    Buffer.from(calculatedHmac)
-  );
+  // Constant-time compare that returns false (instead of throwing) on a length mismatch
+  return safeEqual(String(hmac), calculatedHmac);
 };
 
 const handleShopifyAuth = async (req, res) => {
@@ -64,7 +64,7 @@ const handleShopifyAuth = async (req, res) => {
       code: code
     });
 
-    console.log('Shopify Access Token:', response.data.access_token);
+    log('Shopify OAuth token received for shop=%s present=%s', shop, Boolean(response?.data?.access_token));
     const successLog = JSON.stringify({
       level: 'INFO',
       platform: 'shopify',
@@ -84,7 +84,7 @@ const handleShopifyAuth = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Shopify auth error:', error);
+    log('Shopify auth error: %s', error?.message);
     const errorJson = JSON.stringify({
       level: 'ERROR',
       platform: 'shopify',
@@ -113,11 +113,16 @@ const handleShopifyCallback = async (req, res) => {
     delete queryParams.scope;
     delete queryParams.account_key;
     delete queryParams.timestamp;
+    // Expiring offline tokens: keep absolute expiry times so refresh can be scheduled.
+    if (queryParams.refresh_token || queryParams.expires_in) {
+      queryParams.access_token_expires_at = isoAfterSeconds(queryParams.expires_in);
+      queryParams.refresh_token_expires_at = isoAfterSeconds(queryParams.refresh_token_expires_in);
+      queryParams.expiring_token = Boolean(queryParams.refresh_token);
+    }
     // delete queryParams.shop_info;
-    console.log("queryParams=======", queryParams);
+    log('handleShopifyCallback shop=%s token_present=%s', queryParams?.shop, Boolean(queryParams?.access_token));
 
     const getInformation = await finerworksService.GET_INFO({ account_key: account_key });
-    console.log("getInformation=======", getInformation.user_account.connections);
     const connections = getInformation.user_account.connections;
     if (connections === null) {
       const payloadForCompanyInformation = {
@@ -133,7 +138,6 @@ const handleShopifyCallback = async (req, res) => {
         account_key: account_key,
         connections: connections2
       };
-      console.log("payloadForCompanyInformation=======>>>>", payloadForCompanyInformationv2);
       await finerworksService.UPDATE_INFO(payloadForCompanyInformationv2);
       const newConnSuccessLog = JSON.stringify({
         level: 'INFO',
@@ -154,12 +158,10 @@ const handleShopifyCallback = async (req, res) => {
       });
     }
     const filteredConnections = connections.filter(conn => conn.name === 'Shopify');
-    console.log("filteredConnections=======", filteredConnections);
     if (filteredConnections.length > 0) {
       const shopifyIndex = connections.findIndex(conn => conn.name === 'Shopify');
       if (shopifyIndex !== -1) {
         connections.splice(shopifyIndex, 1);
-        console.log("Removed Shopify connection:", connections);
         await finerworksService.UPDATE_INFO({ account_key: account_key, connections: connections });
         const payloadForCompanyInformation = {
 
@@ -174,7 +176,6 @@ const handleShopifyCallback = async (req, res) => {
           account_key: account_key,
           connections: connections
         };
-        console.log("payloadForCompanyInformation=======>>>>", payloadForCompanyInformationv2);
         await finerworksService.UPDATE_INFO(payloadForCompanyInformationv2);
 
 
@@ -211,7 +212,6 @@ const handleShopifyCallback = async (req, res) => {
         account_key: account_key,
         connections: connections
       };
-      console.log("payloadForCompanyInformation=======>>>>", payloadForCompanyInformationv2);
       await finerworksService.UPDATE_INFO(payloadForCompanyInformationv2);
       const addedConnSuccessLog = JSON.stringify({
         level: 'INFO',
@@ -314,7 +314,6 @@ const handleShopifyInstall = async (req, res) => {
       `scope=${encodeURIComponent(scopes)}&` +
       `redirect_uri=${encodeURIComponent(redirectUri)}&` +
       `state=${state}`;
-    console.log("authUrl==========", authUrl);
     console.log(`Redirecting to Shopify OAuth for shop: ${shopDomain}`);
 
     // Redirect user to Shopify authorization page
@@ -351,9 +350,50 @@ const handleShopifyInstall = async (req, res) => {
 };
 
 /**
+ * Uninstalls the FinerWorks app from the merchant's Shopify store with the store's own offline
+ * token (GraphQL Admin `appUninstall`: no arguments, an app can only uninstall itself).
+ *
+ * Why: if OFA only forgets the token, the app stays installed in Shopify, and the next
+ * "Connect Shopify" from OFA opens the already-installed app instead of running the install
+ * flow, so OFA never receives a token and keeps showing "not connected". Uninstalling on
+ * disconnect makes the next connect a fresh install.
+ *
+ * Returns { status } — 'uninstalled' | 'not_installed' (token already invalid, e.g. the merchant
+ * uninstalled it themselves) | 'failed' (with detail). Never throws.
+ */
+async function uninstallShopifyApp(shop, accessToken) {
+  const version = process.env.SHOPIFY_UNINSTALL_API_VERSION || '2026-10';
+  try {
+    const r = await axios.post(
+      `https://${shop}/admin/api/${version}/graphql.json`,
+      { query: 'mutation AppUninstall { appUninstall { app { id } userErrors { field message code } } }' },
+      {
+        headers: { 'X-Shopify-Access-Token': accessToken, 'Content-Type': 'application/json' },
+        timeout: 20000,
+        validateStatus: () => true,
+      }
+    );
+    const gqlErrors = Array.isArray(r.data?.errors) ? r.data.errors.map((e) => e?.message).join('; ') : null;
+    if (r.status === 401 || r.status === 403 || r.status === 404 || /invalid api key or access token|unrecognized login|wrong password/i.test(gqlErrors || String(r.data?.errors || ''))) {
+      return { status: 'not_installed', httpStatus: r.status };
+    }
+    const payload = r.data?.data?.appUninstall;
+    const userErrors = Array.isArray(payload?.userErrors) ? payload.userErrors : [];
+    if (r.status >= 200 && r.status < 300 && payload && userErrors.length === 0) {
+      return { status: 'uninstalled', appId: payload.app?.id || null };
+    }
+    return { status: 'failed', httpStatus: r.status, error: gqlErrors || userErrors.map((e) => e?.message).join('; ') || 'Unexpected Shopify response' };
+  } catch (err) {
+    return { status: 'failed', httpStatus: err?.response?.status || null, error: err?.message || 'Unknown error' };
+  }
+}
+
+/**
  * Shopify disconnection: fetches user info, finds Shopify in connections array,
- * replaces that entire connection object with a disconnected placeholder, then calls UPDATE_INFO.
- * Expects body: { account_key: string }
+ * uninstalls the FinerWorks app from the store (see uninstallShopifyApp), then replaces the
+ * connection object with a disconnected placeholder and calls UPDATE_INFO.
+ * Expects body: { account_key: string, keep_app_installed?: boolean }
+ *   keep_app_installed: true skips the Shopify uninstall and only clears OFA's copy (old behaviour).
  */
 const handleShopifyDisconnect = async (req, res) => {
   try {
@@ -387,18 +427,40 @@ const handleShopifyDisconnect = async (req, res) => {
       });
     }
 
+    // Uninstall the app from the store first, while OFA still holds the store's token.
+    const keepAppInstalled = req.body?.keep_app_installed === true || req.body?.keep_app_installed === 'true';
+    const existingConn = connections[shopifyIndex];
+    const { storeName, access_token } = resolveShopifyCredentials(null, existingConn, parseConnectionData(existingConn?.data));
+    const shopDomain = normalizeShopDomain(storeName);
+    let shopifyUninstall;
+    if (keepAppInstalled) {
+      shopifyUninstall = { status: 'skipped', reason: 'keep_app_installed' };
+    } else if (!existingConn?.id || !access_token || !shopDomain || !SHOP_DOMAIN_RE.test(shopDomain)) {
+      shopifyUninstall = { status: 'skipped', reason: 'no_stored_token_or_shop' };
+    } else {
+      shopifyUninstall = await uninstallShopifyApp(shopDomain, access_token);
+    }
+    if (shopifyUninstall.status === 'failed') {
+      console.error(JSON.stringify({
+        level: 'ERROR',
+        platform: 'shopify',
+        source: 'shopify_api',
+        function: 'handleShopifyDisconnect',
+        account_key: account_key || 'unknown',
+        shop: shopDomain || 'unknown',
+        httpStatus: shopifyUninstall.httpStatus || null,
+        message: 'Shopify app uninstall failed; OFA connection is still cleared, the merchant may need to uninstall the app in Shopify admin before reconnecting',
+        detail: shopifyUninstall.error || null,
+        timestamp: new Date().toISOString()
+      }));
+    }
+
     // Replace the entire Shopify connection object with a disconnected placeholder
     const disconnectedShopify = {
       name: 'Shopify',
       id: null,
       data: null,
     };
-
-    // const disconnectedShopify = {
-    //     name: 'Shopify',
-    //     id: "shpua_21b9a9a7ddd62df22cd585137b03d010",
-    //     data: "{\"shop\":\"finerworks-dev-3.myshopify.com\",\"access_token\":\"shpua_21b9a9a7ddd62df22cd585137b03d010\"}"
-    // };
 
     connections[shopifyIndex] = disconnectedShopify;
 
@@ -415,7 +477,7 @@ const handleShopifyDisconnect = async (req, res) => {
       function: 'handleShopifyDisconnect',
       operation: 'Shopify disconnected successfully',
       account_key: account_key || 'unknown',
-      result: { disconnected: true },
+      result: { disconnected: true, shop: shopDomain || null, shopifyUninstall: shopifyUninstall.status },
       timestamp: new Date().toISOString()
     });
     console.log(successLog);
@@ -423,6 +485,10 @@ const handleShopifyDisconnect = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: 'Shopify disconnected successfully',
+      shopify_uninstall: shopifyUninstall,
+      ...(shopifyUninstall.status === 'failed'
+        ? { warning: 'The app could not be uninstalled from the Shopify store. Uninstall it in Shopify admin (Settings > Apps) before reconnecting.' }
+        : {}),
       connections,
     });
   } catch (error) {
@@ -443,6 +509,20 @@ const handleShopifyDisconnect = async (req, res) => {
   }
 };
 
+/** Reads the shop domain saved on a Shopify connection ({ data: '{"shop": "..."}' }). */
+const shopFromConnection = (conn) => {
+  if (!conn || conn.data == null) return null;
+  let data = conn.data;
+  if (typeof data === 'string') {
+    try {
+      data = JSON.parse(data);
+    } catch (_e) {
+      return null;
+    }
+  }
+  return normalizeMyshopifyDomain(data?.shop || data?.storeName || null);
+};
+
 /**
  * Disconnect Shopify from OFA: first calls shopify.finerworks.com disconnect API;
  * if it returns success, updates user connections so Shopify has id and data set to null.
@@ -457,13 +537,28 @@ const disconnectShopifyFromOfa = async (req, res) => {
     if (!account_key) {
       return sendApiError(res, 400, 'Missing required parameter: account_key');
     }
-    console.log('hello');
+
+    const requestedShop = normalizeMyshopifyDomain(storeName);
+    if (!requestedShop) {
+      return sendApiError(res, 400, 'Invalid storeName. Expected shopname or shopname.myshopify.com');
+    }
+
+    // Ownership check BEFORE the remote disconnect: the store must be the Shopify store saved on
+    // this account's connection. Otherwise anyone could disconnect any store by name.
+    const getInformation = await finerworksService.GET_INFO({ account_key });
+    const connections = JSON.parse(JSON.stringify(getInformation?.user_account?.connections || []));
+    const shopifyIndex = connections.findIndex((conn) => conn && conn.name === 'Shopify');
+    const connectedShop = shopifyIndex === -1 ? null : shopFromConnection(connections[shopifyIndex]);
+    if (!connectedShop || connectedShop !== requestedShop) {
+      log('disconnectShopifyFromOfa refused: store not connected to account');
+      return sendApiError(res, 403, 'This Shopify store is not connected to this account');
+    }
 
     let disconnectResponse;
     try {
       disconnectResponse = await axios.post(
         'https://shopify.finerworks.com/api/disconnect',
-        { shop: storeName, secret: process.env.SECRET },
+        { shop: requestedShop, secret: process.env.SECRET },
         { headers: { 'Content-Type': 'application/json' } }
       );
     } catch (disconnectErr) {
@@ -483,16 +578,11 @@ const disconnectShopifyFromOfa = async (req, res) => {
       log('Formatted error in disconnectShopifyFromOfa: %s', errorJson);
       throw disconnectErr;
     }
-    console.log('disconnectResponse===', disconnectResponse);
     const success = disconnectResponse?.data?.success === true;
     if (!success) {
       return sendApiError(res, 400, 'Disconnect API did not return success');
     }
 
-    const getInformation = await finerworksService.GET_INFO({ account_key });
-    const connections = JSON.parse(JSON.stringify(getInformation?.user_account?.connections || []));
-
-    const shopifyIndex = connections.findIndex((conn) => conn && conn.name === 'Shopify');
     if (shopifyIndex === -1) {
       const noLocalLog = JSON.stringify({
         level: 'INFO',
@@ -563,10 +653,240 @@ const disconnectShopifyFromOfa = async (req, res) => {
   }
 };
 
+/* ------------------------------------------------------------------------------------------
+ * Shopify expiring offline access tokens
+ *
+ * Shopify now issues offline access tokens that expire (access token ~1 hour, refresh token
+ * 90 days) when the token request carries `expiring=1`. New custom/merchant-created apps must
+ * use them from 2026-12-01, and public apps still on non-expiring tokens are delisted from the
+ * App Store on 2027-01-01. Spec: shopify.dev/docs/apps/build/authentication-authorization/
+ * access-tokens and .../migrate-to-expiring-offline-access-tokens.
+ *
+ * Refresh: POST https://{shop}/admin/oauth/access_token (form-encoded) with client_id,
+ * client_secret, grant_type=refresh_token, refresh_token. Every refresh ROTATES the refresh
+ * token, so the new pair must be stored before the old one is used again. A 401 means the
+ * refresh token is dead (expired, replaced, revoked or app uninstalled): stop and reconnect.
+ *
+ * Migration of a legacy non-expiring token: token exchange with subject_token=<old token>,
+ * subject_token_type and requested_token_type = offline-access-token, expiring=1. Shopify
+ * permanently invalidates the old token, so it only runs when the caller sends migrate: true.
+ * ---------------------------------------------------------------------------------------- */
+
+const SHOPIFY_OFFLINE_TOKEN_TYPE = 'urn:shopify:params:oauth:token-type:offline-access-token';
+const SHOPIFY_TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
+const SHOP_DOMAIN_RE = /^[a-z0-9][a-z0-9-]*\.myshopify\.com$/;
+
+function parseConnectionData(raw) {
+  if (raw && typeof raw === 'object') return { ...raw };
+  if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  return {};
+}
+
+const isoAfterSeconds = (seconds, now = Date.now()) => {
+  const n = Number(seconds);
+  return Number.isFinite(n) && n > 0 ? new Date(now + n * 1000).toISOString() : null;
+};
+
+/** Normalizes Shopify's token response into the fields kept in the connection's data. */
+function tokenFieldsFromShopifyResponse(body, now = Date.now()) {
+  return {
+    access_token: body.access_token,
+    refresh_token: body.refresh_token || null,
+    scope: body.scope || null,
+    expires_in: body.expires_in ?? null,
+    refresh_token_expires_in: body.refresh_token_expires_in ?? null,
+    access_token_expires_at: isoAfterSeconds(body.expires_in, now),
+    refresh_token_expires_at: isoAfterSeconds(body.refresh_token_expires_in, now),
+    token_refreshed_at: new Date(now).toISOString(),
+    expiring_token: Boolean(body.refresh_token),
+  };
+}
+
+async function postShopifyTokenEndpoint(shop, params) {
+  return axios.post(`https://${shop}/admin/oauth/access_token`, new URLSearchParams(params).toString(), {
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+    timeout: 20000,
+    validateStatus: () => true,
+  });
+}
+
+/** Reads the account's connections and the Shopify entry (index + parsed data). */
+async function getShopifyConnectionSnapshot(account_key) {
+  const getInformation = await finerworksService.GET_INFO({ account_key });
+  const connections = Array.isArray(getInformation?.user_account?.connections)
+    ? JSON.parse(JSON.stringify(getInformation.user_account.connections))
+    : [];
+  const idx = connections.findIndex((c) => c && c.name === 'Shopify');
+  const connection = idx !== -1 ? connections[idx] : null;
+  return { connections, idx, connection, data: parseConnectionData(connection?.data) };
+}
+
+/** Writes merged token data back onto the Shopify connection (id + data.access_token stay in step,
+ * since resolveShopifyCredentials reads data.access_token before connection.id). */
+async function saveShopifyConnectionData(account_key, snapshot, patch) {
+  const { connections, idx, connection, data } = snapshot;
+  const merged = { ...data, ...patch };
+  connections[idx] = {
+    ...connection,
+    name: 'Shopify',
+    id: merged.access_token || connection?.id || null,
+    data: JSON.stringify(merged),
+  };
+  await finerworksService.UPDATE_INFO({ account_key, connections });
+  return merged;
+}
+
+function shopifyTokenErrorDetail(r) {
+  const body = r?.data && typeof r.data === 'object' ? r.data : {};
+  return {
+    shopifyStatus: r?.status ?? null,
+    error: body.error || null,
+    error_description: body.error_description || body.errors || null,
+  };
+}
+
+/**
+ * POST /api/shopify/refresh-token
+ * Body: account_key (required)
+ *   refresh_token (optional) — defaults to the one stored on the Shopify connection.
+ *   migrate (optional, boolean) — when the connection only has a legacy non-expiring token,
+ *     convert it to an expiring token pair. Shopify invalidates the old token for good.
+ *
+ * Stores the new access/refresh token pair and their expiry times on the FinerWorks Shopify
+ * connection. Never returns the tokens themselves.
+ */
+const refreshShopifyToken = async (req, res) => {
+  const account_key = String(req.body?.account_key || req.body?.accountKey || req.query?.account_key || '').trim();
+  try {
+    const { valid, error } = validateAccountKey(account_key);
+    if (!valid) return sendApiError(res, 400, error?.message || 'Invalid account_key');
+
+    const clientId = process.env.SHOPIFY_CLIENT_ID;
+    const clientSecret = process.env.SHOPIFY_CLIENT_SECRET;
+    if (!clientId || !clientSecret) {
+      return sendApiError(res, 500, 'SHOPIFY_CLIENT_ID / SHOPIFY_CLIENT_SECRET are not configured');
+    }
+
+    const snapshot = await getShopifyConnectionSnapshot(account_key);
+    if (snapshot.idx === -1 || !snapshot.connection?.id) {
+      return sendApiError(res, 404, 'No active Shopify connection found for this account');
+    }
+    const { storeName, access_token: currentAccessToken } = resolveShopifyCredentials(null, snapshot.connection, snapshot.data);
+    const shop = normalizeShopDomain(storeName);
+    if (!shop || !SHOP_DOMAIN_RE.test(shop)) {
+      return sendApiError(res, 400, 'Shopify connection has no valid shop domain (expected <store>.myshopify.com)');
+    }
+
+    const refreshToken = String(req.body?.refresh_token || req.body?.refreshToken || snapshot.data.refresh_token || '').trim();
+    const migrate = req.body?.migrate === true || req.body?.migrate === 'true';
+
+    let mode;
+    let r;
+    if (refreshToken) {
+      mode = 'refresh';
+      r = await postShopifyTokenEndpoint(shop, {
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: 'refresh_token',
+        refresh_token: refreshToken,
+      });
+    } else if (migrate) {
+      if (!currentAccessToken) return sendApiError(res, 400, 'Shopify connection has no access token to migrate');
+      mode = 'migrate';
+      r = await postShopifyTokenEndpoint(shop, {
+        client_id: clientId,
+        client_secret: clientSecret,
+        grant_type: SHOPIFY_TOKEN_EXCHANGE_GRANT,
+        subject_token: currentAccessToken,
+        subject_token_type: SHOPIFY_OFFLINE_TOKEN_TYPE,
+        requested_token_type: SHOPIFY_OFFLINE_TOKEN_TYPE,
+        expiring: '1',
+      });
+    } else {
+      return sendApiError(
+        res,
+        409,
+        'This Shopify connection has no refresh_token: it uses a legacy non-expiring offline token, so there is nothing to refresh. Send "migrate": true to convert it to an expiring token (Shopify invalidates the current token).',
+        { shop, expiring_token: false }
+      );
+    }
+
+    if (r.status === 401 && mode === 'refresh') {
+      // Terminal per Shopify: the refresh token is expired, already rotated, revoked, or the app was uninstalled.
+      await saveShopifyConnectionData(account_key, snapshot, {
+        needs_reauth: true,
+        needs_reauth_reason: 'shopify_refresh_token_invalid',
+        needs_reauth_at: new Date().toISOString(),
+      }).catch((e) => log('refreshShopifyToken: failed to flag needs_reauth: %s', e?.message));
+      console.error(JSON.stringify({
+        level: 'ERROR', platform: 'shopify', source: 'shopify_api', function: 'refreshShopifyToken',
+        account_key, shop, httpStatus: 401, message: 'Shopify refresh token is no longer valid; merchant must reconnect',
+        detail: shopifyTokenErrorDetail(r), timestamp: new Date().toISOString(),
+      }));
+      return sendApiError(res, 401, 'Shopify refresh token is no longer valid. The merchant must reconnect Shopify.', { shop, needs_reauth: true, ...shopifyTokenErrorDetail(r) });
+    }
+
+    if (r.status < 200 || r.status >= 300 || !r.data?.access_token) {
+      const status = r.status >= 400 && r.status < 500 ? r.status : 502;
+      console.error(JSON.stringify({
+        level: 'ERROR', platform: 'shopify', source: 'shopify_api', function: 'refreshShopifyToken',
+        account_key, shop, mode, httpStatus: r.status, message: `Shopify token ${mode} failed`,
+        detail: shopifyTokenErrorDetail(r), timestamp: new Date().toISOString(),
+      }));
+      return sendApiError(res, status, `Shopify token ${mode} failed`, { shop, mode, ...shopifyTokenErrorDetail(r) });
+    }
+
+    const tokenFields = tokenFieldsFromShopifyResponse(r.data);
+    const saved = await saveShopifyConnectionData(account_key, snapshot, {
+      ...tokenFields,
+      // A refresh response always carries a new refresh token; keep the old one only if it somehow doesn't.
+      refresh_token: tokenFields.refresh_token || refreshToken || null,
+      needs_reauth: false,
+      needs_reauth_reason: null,
+      needs_reauth_at: null,
+    });
+
+    const result = {
+      shop,
+      mode,
+      expiring_token: Boolean(saved.refresh_token),
+      access_token_expires_at: saved.access_token_expires_at,
+      refresh_token_expires_at: saved.refresh_token_expires_at,
+      scope: saved.scope,
+    };
+    console.log(JSON.stringify({
+      level: 'INFO', platform: 'shopify', method: req.method, api: req.originalUrl || req.url,
+      function: 'refreshShopifyToken',
+      operation: mode === 'migrate' ? 'Shopify token migrated to expiring offline token' : 'Shopify access token refreshed successfully',
+      account_key, result, timestamp: new Date().toISOString(),
+    }));
+    return res.status(200).json({
+      success: true,
+      message: mode === 'migrate' ? 'Shopify token migrated to an expiring offline token' : 'Shopify token refreshed successfully',
+      ...result,
+    });
+  } catch (err) {
+    console.error(JSON.stringify({
+      level: 'ERROR', platform: 'shopify', source: err?.config?.url?.includes('myshopify.com') ? 'shopify_api' : 'finerworks_api',
+      function: 'refreshShopifyToken', account_key: account_key || 'unknown', httpStatus: err?.response?.status || null,
+      message: `Shopify token refresh failed: ${err?.message || 'Unknown error'}`, timestamp: new Date().toISOString(),
+    }));
+    return sendApiError(res, err);
+  }
+};
+
 module.exports = {
   handleShopifyAuth,
   handleShopifyCallback,
   handleShopifyInstall,
   handleShopifyDisconnect,
   disconnectShopifyFromOfa,
+  refreshShopifyToken,
 };
