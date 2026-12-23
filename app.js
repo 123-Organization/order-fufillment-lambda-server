@@ -47,7 +47,10 @@ app.use('/api', wixJwtBodyRouter);
 // Default body-parser limit (100kb) is too small for bulk order submission — a batch of
 // 50+ orders (each with a recipient and line items) can cross it, so requests were being
 // rejected before ever reaching the route handler. Raised to comfortably cover large batches.
-app.use(express.json({ limit: '5mb' }));
+// The `verify` hook keeps the exact request bytes on req.rawBody: Shopify webhook signatures
+// (X-Shopify-Hmac-Sha256, checked by requireShopifyWebhookHmac) are computed over the raw body,
+// not the re-serialized JSON.
+app.use(express.json({ limit: '5mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true, limit: '5mb' }));
 const apiRoutes = require('./src/controllers/routes');
 const server = http.createServer(app);
