@@ -309,13 +309,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/order-submit-status
-        OrderSubmitStatusBulk:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/order-submit-status-bulk
         IncreaseProductQuantity:
           Type: Api
           Properties:
@@ -336,84 +329,12 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/webhooks/product-delete"
-        SquareSpaceBulkOrderFetching :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/squarespace/orders"
         FetchOrdersUnified:
           Type: Api
           Properties:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/fetch-orders"
-        SquareSpaceSingleOrderFetching :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/squarespace/order-by-number"
-        SquareSpaceTokenValidation :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/squarespace/validate-token"
-        SquareSpaceAccessToken :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/squarespace/refresh-token"
-        ShopifyCarrierServiceCallbackApi:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/shopify/carrier-service/callback"
-        WixOauthStart:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: GET
-            Path: "/api/wix/oauth/start"
-        WixOauthCallback:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/wix/oauth/callback"
-        WixOauthInstallReturn:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: GET
-            Path: "/api/wix/oauth/install-return"
-        WixProductsSync:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/wix/sync-products"
-        WixOrdersList:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/wix/orders"
-        WixOrderByNumber:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/wix/order-by-number"
-        WixFulfillOrder:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/wix/fulfill-order"
         StoresDisconnect:
           Type: Api
           Properties:
@@ -426,24 +347,6 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/stores/order-sync"
-        SquareSpaceOrderCreateWebhook:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/webhooks/squarespace/order-create"
-        WixOrderCreateWebhook:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/webhooks/wix/order-create"
-        exportProductToSquarespace:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/squarespace/sync-products"
   OrderFullFillmentServerLessDevServerV2Again:
     Type: AWS::Serverless::Function
     Properties:
@@ -674,36 +577,12 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/shopify/update-fulfillment-status" 
-        ShopifyCarrierServiceAdd:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/shopify/carrier-service"
-        ShopifyCarrierServiceList:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: GET
-            Path: "/api/shopify/carrier-services"
-        ShopifyCarrierServiceDelete:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: DELETE
-            Path: "/api/shopify/carrier-service"
         # ShopifyCarrierServiceCallbackApi:
         #   Type: Api
         #   Properties:
         #     RestApiId: !Ref MyApiGateway
         #     Method: POST
         #     Path: "/api/shopify/carrier-service/callback"
-        ShopifyWebhookRegister:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/shopify/register-webhook"
         ShopifyDisconnection:
           Type: Api
           Properties:
@@ -716,30 +595,6 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/shopify/disconnectShopifyFromOfa"
-        ShopifyRefreshToken:
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/shopify/refresh-token"
-        CreateWebhookForOrderCreate :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/shopify/register-webhook-order-create"
-        ListOfAllWEbhooks :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: POST
-            Path: "/api/shopify/list-webhooks"
-        DeleteWebHook :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: DELETE
-            Path: "/api/shopify/delete-webhook"
         OrderSubmitDirectToFinerWorks :
           Type: Api
           Properties:
@@ -752,18 +607,6 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/shopify/create-us-ca-shipping-profile"
-        SquareSpaceCallback :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: GET
-            Path: "/api/squarespace/callback"
-        SquareSpaceAuthentication :
-          Type: Api
-          Properties:
-            RestApiId: !Ref MyApiGateway
-            Method: GET
-            Path: "/api/squarespace/auth"
         # SquareSpaceBulkOrderFetching :
         #   Type: Api
         #   Properties:
@@ -1153,3 +996,185 @@ Resources:
             RestApiId: !Ref MyApiGateway
             Method: POST
             Path: "/api/webhooks/ebay/notification"
+  OrderFullFillmentServerLessDevServerIntegrations:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: OrderFullFillmentServerLessDevServerIntegrations
+      Handler: lambda.handler
+      Role: !GetAtt MyLambdaExecutionRole.Arn
+      Runtime: nodejs22.x
+      CodeUri: .
+      MemorySize: 3008
+      Timeout: 900
+      Environment:
+        Variables:
+          DEBUG: app*
+          SQUARESPACE_ACCOUNTS_TABLE_NAME: squarespace-accounts
+          SQUARE_ACCOUNTS_TABLE_NAME: !Ref SquareAccountsTable
+          SQUARE_ACCOUNTS_ACCOUNT_KEY_GSI: account-key
+          SHIPPO_MODE: live
+          EBAY_ACCOUNTS_TABLE_NAME: !Ref EbayAccountsTable
+          EBAY_ACCOUNTS_ACCOUNT_KEY_GSI: account-key
+      Events:
+        OrderSubmitStatusBulk:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/order-submit-status-bulk
+        SquareSpaceBulkOrderFetching:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/squarespace/orders"
+        SquareSpaceSingleOrderFetching:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/squarespace/order-by-number"
+        SquareSpaceTokenValidation:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/squarespace/validate-token"
+        SquareSpaceAccessToken:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/squarespace/refresh-token"
+        SquareSpaceOrderCreateWebhook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/webhooks/squarespace/order-create"
+        exportProductToSquarespace:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/squarespace/sync-products"
+        ShopifyCarrierServiceCallbackApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/shopify/carrier-service/callback"
+        WixOauthStart:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: GET
+            Path: "/api/wix/oauth/start"
+        WixOauthCallback:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/wix/oauth/callback"
+        WixOauthInstallReturn:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: GET
+            Path: "/api/wix/oauth/install-return"
+        WixProductsSync:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/wix/sync-products"
+        WixOrdersList:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/wix/orders"
+        WixOrderByNumber:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/wix/order-by-number"
+        WixFulfillOrder:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/wix/fulfill-order"
+        WixOrderCreateWebhook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/webhooks/wix/order-create"
+        ShopifyRefreshToken:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/shopify/refresh-token"
+        ShopifyCarrierServiceAdd:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/shopify/carrier-service"
+        ShopifyCarrierServiceList:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: GET
+            Path: "/api/shopify/carrier-services"
+        ShopifyCarrierServiceDelete:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: DELETE
+            Path: "/api/shopify/carrier-service"
+        ShopifyWebhookRegister:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/shopify/register-webhook"
+        CreateWebhookForOrderCreate:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/shopify/register-webhook-order-create"
+        ListOfAllWEbhooks:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: POST
+            Path: "/api/shopify/list-webhooks"
+        DeleteWebHook:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: DELETE
+            Path: "/api/shopify/delete-webhook"
+        SquareSpaceCallback:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: GET
+            Path: "/api/squarespace/callback"
+        SquareSpaceAuthentication:
+          Type: Api
+          Properties:
+            RestApiId: !Ref MyApiGateway
+            Method: GET
+            Path: "/api/squarespace/auth"
+  OrderFullFillmentServerLessDevServerIntegrationsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${OrderFullFillmentServerLessDevServerIntegrations}
+      RetentionInDays: '30'

@@ -147,7 +147,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
+      CodeUri: s3://order-fullfilment-app-lambda-server/a95f513839e266cc014d947258383f60
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -347,13 +347,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/webhooks/product-delete
-        SquareSpaceBulkOrderFetching:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/squarespace/orders
         FetchOrdersUnified:
           Type: Api
           Properties:
@@ -361,83 +354,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/fetch-orders
-        SquareSpaceSingleOrderFetching:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/squarespace/order-by-number
-        SquareSpaceTokenValidation:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/squarespace/validate-token
-        SquareSpaceAccessToken:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/squarespace/refresh-token
-        ShopifyCarrierServiceCallbackApi:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/shopify/carrier-service/callback
-        WixOauthStart:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: GET
-            Path: /api/wix/oauth/start
-        WixOauthCallback:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/wix/oauth/callback
-        WixOauthInstallReturn:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: GET
-            Path: /api/wix/oauth/install-return
-        WixProductsSync:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/wix/sync-products
-        WixOrdersList:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/wix/orders
-        WixOrderByNumber:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/wix/order-by-number
-        WixFulfillOrder:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/wix/fulfill-order
         StoresDisconnect:
           Type: Api
           Properties:
@@ -452,27 +368,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/stores/order-sync
-        SquareSpaceOrderCreateWebhook:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/webhooks/squarespace/order-create
-        WixOrderCreateWebhook:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/webhooks/wix/order-create
-        exportProductToSquarespace:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/squarespace/sync-products
     Metadata:
       SamResourceId: OrderFullFillmentServerLessDevServerAgain
   OrderFullFillmentServerLessDevServerV2Again:
@@ -485,7 +380,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
+      CodeUri: s3://order-fullfilment-app-lambda-server/a95f513839e266cc014d947258383f60
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -713,34 +608,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/shopify/update-fulfillment-status
-        ShopifyCarrierServiceAdd:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/shopify/carrier-service
-        ShopifyCarrierServiceList:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: GET
-            Path: /api/shopify/carrier-services
-        ShopifyCarrierServiceDelete:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: DELETE
-            Path: /api/shopify/carrier-service
-        ShopifyWebhookRegister:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/shopify/register-webhook
         ShopifyDisconnection:
           Type: Api
           Properties:
@@ -755,27 +622,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/shopify/disconnectShopifyFromOfa
-        CreateWebhookForOrderCreate:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/shopify/register-webhook-order-create
-        ListOfAllWEbhooks:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: POST
-            Path: /api/shopify/list-webhooks
-        DeleteWebHook:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: DELETE
-            Path: /api/shopify/delete-webhook
         OrderSubmitDirectToFinerWorks:
           Type: Api
           Properties:
@@ -790,20 +636,6 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/shopify/create-us-ca-shipping-profile
-        SquareSpaceCallback:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: GET
-            Path: /api/squarespace/callback
-        SquareSpaceAuthentication:
-          Type: Api
-          Properties:
-            RestApiId:
-              Ref: MyApiGateway
-            Method: GET
-            Path: /api/squarespace/auth
     Metadata:
       SamResourceId: OrderFullFillmentServerLessDevServerV2Again
   OrderFullFillmentServerLessDevServerLogGroup:
@@ -824,7 +656,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs18.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
+      CodeUri: s3://order-fullfilment-app-lambda-server/a95f513839e266cc014d947258383f60
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -959,6 +791,69 @@ Resources:
               Ref: MyApiGateway
             Method: POST
             Path: /api/bigcommerce/disconnect
+        BigcommerceClaim:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/claim
+        BigcommerceSyncProducts:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/sync-products
+        BigcommerceOrders:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/orders
+        BigcommerceOrderById:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/order-by-id
+        BigcommerceFulfillOrder:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/fulfill-order
+        BigcommerceRegisterWebhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/register-webhook
+        BigcommerceListWebhooks:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/bigcommerce/list-webhooks
+        BigcommerceDeleteWebhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: DELETE
+            Path: /api/bigcommerce/delete-webhook
+        BigcommerceOrderCreateWebhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/webhooks/bigcommerce/order-create
         TiktokAuthStart:
           Type: Api
           Properties:
@@ -1039,7 +934,7 @@ Resources:
         - MyLambdaExecutionRole
         - Arn
       Runtime: nodejs22.x
-      CodeUri: s3://order-fullfilment-app-lambda-server/c586acd41f92a2d73bec493f8ecd3397
+      CodeUri: s3://order-fullfilment-app-lambda-server/a95f513839e266cc014d947258383f60
       MemorySize: 3008
       Timeout: 900
       Environment:
@@ -1178,3 +1073,220 @@ Resources:
             Path: /api/webhooks/ebay/notification
     Metadata:
       SamResourceId: OrderFullFillmentServerLessDevServerMarketplaces
+  OrderFullFillmentServerLessDevServerIntegrations:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: OrderFullFillmentServerLessDevServerIntegrations
+      Handler: lambda.handler
+      Role:
+        Fn::GetAtt:
+        - MyLambdaExecutionRole
+        - Arn
+      Runtime: nodejs22.x
+      CodeUri: s3://order-fullfilment-app-lambda-server/a95f513839e266cc014d947258383f60
+      MemorySize: 3008
+      Timeout: 900
+      Environment:
+        Variables:
+          DEBUG: app*
+          SQUARESPACE_ACCOUNTS_TABLE_NAME: squarespace-accounts
+          SQUARE_ACCOUNTS_TABLE_NAME:
+            Ref: SquareAccountsTable
+          SQUARE_ACCOUNTS_ACCOUNT_KEY_GSI: account-key
+          SHIPPO_MODE: live
+          EBAY_ACCOUNTS_TABLE_NAME:
+            Ref: EbayAccountsTable
+          EBAY_ACCOUNTS_ACCOUNT_KEY_GSI: account-key
+      Events:
+        OrderSubmitStatusBulk:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/order-submit-status-bulk
+        SquareSpaceBulkOrderFetching:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/squarespace/orders
+        SquareSpaceSingleOrderFetching:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/squarespace/order-by-number
+        SquareSpaceTokenValidation:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/squarespace/validate-token
+        SquareSpaceAccessToken:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/squarespace/refresh-token
+        SquareSpaceOrderCreateWebhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/webhooks/squarespace/order-create
+        exportProductToSquarespace:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/squarespace/sync-products
+        ShopifyCarrierServiceCallbackApi:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/shopify/carrier-service/callback
+        WixOauthStart:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/wix/oauth/start
+        WixOauthCallback:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/wix/oauth/callback
+        WixOauthInstallReturn:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/wix/oauth/install-return
+        WixProductsSync:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/wix/sync-products
+        WixOrdersList:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/wix/orders
+        WixOrderByNumber:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/wix/order-by-number
+        WixFulfillOrder:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/wix/fulfill-order
+        WixOrderCreateWebhook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/webhooks/wix/order-create
+        ShopifyRefreshToken:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/shopify/refresh-token
+        ShopifyCarrierServiceAdd:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/shopify/carrier-service
+        ShopifyCarrierServiceList:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/shopify/carrier-services
+        ShopifyCarrierServiceDelete:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: DELETE
+            Path: /api/shopify/carrier-service
+        ShopifyWebhookRegister:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/shopify/register-webhook
+        CreateWebhookForOrderCreate:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/shopify/register-webhook-order-create
+        ListOfAllWEbhooks:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: POST
+            Path: /api/shopify/list-webhooks
+        DeleteWebHook:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: DELETE
+            Path: /api/shopify/delete-webhook
+        SquareSpaceCallback:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/squarespace/callback
+        SquareSpaceAuthentication:
+          Type: Api
+          Properties:
+            RestApiId:
+              Ref: MyApiGateway
+            Method: GET
+            Path: /api/squarespace/auth
+    Metadata:
+      SamResourceId: OrderFullFillmentServerLessDevServerIntegrations
+  OrderFullFillmentServerLessDevServerIntegrationsLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName:
+        Fn::Sub: /aws/lambda/${OrderFullFillmentServerLessDevServerIntegrations}
+      RetentionInDays: '30'
+    Metadata:
+      SamResourceId: OrderFullFillmentServerLessDevServerIntegrationsLogGroup
