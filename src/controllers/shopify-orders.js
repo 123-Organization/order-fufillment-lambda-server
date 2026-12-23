@@ -5550,7 +5550,7 @@ const createShopifyCarrierService = async (req, res) => {
       function: 'createShopifyCarrierService',
       operation: 'Shopify carrier service created successfully',
       shop: shopDomain,
-      result: { carrierServiceId: resp.data?.carrier_service?.id || null },
+      result: { carrierServiceId: restCarrierService?.id || null, action },
       timestamp: new Date().toISOString(),
     });
     console.log(successLog);
