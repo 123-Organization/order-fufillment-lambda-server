@@ -4,12 +4,6 @@ const log = debug("app:paymentInformation");
 const finerworksService = require("../helpers/finerworks-service");
 const { logIncomingRequest, redactAndTruncate } = require("../helpers/request-log");
 const { encryptCustomerId, decryptCustomerId } = require("../helpers/customer-id-crypto");
-// const gateway = new braintree.BraintreeGateway({
-//     environment: braintree.Environment.Sandbox,
-//     merchantId: 'gz4pdd3wyb4m6534',
-//     publicKey: 'cybd68b4cqvkkqv3',
-//     privateKey: 'c0a5b9010c6c7f80f9aa1be4e18c7986'
-// });
 
 // Helper function to handle Braintree errors
 // const getErrorMessage = (error) => {

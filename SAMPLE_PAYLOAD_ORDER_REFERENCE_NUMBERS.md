@@ -18,7 +18,7 @@ X-Shopify-Access-Token: <access_token>
 ```json
 {
   "storeName": "finerworks-dev-store.myshopify.com",
-  "access_token": "shpua_9c16eb994c4401fa6c9d19a95a930795",
+  "access_token": "shpua_your_access_token",
   "namespace": "custom",
   "metafieldKey": "reference_number",
   "orders": [
@@ -45,7 +45,7 @@ X-Shopify-Access-Token: <access_token>
 ```json
 {
   "storeName": "finerworks-dev-store.myshopify.com",
-  "access_token": "shpua_9c16eb994c4401fa6c9d19a95a930795",
+  "access_token": "shpua_your_access_token",
   "namespace": "custom",
   "metafieldKey": "reference_number",
   "orders": [
@@ -54,7 +54,7 @@ X-Shopify-Access-Token: <access_token>
       "orderName": "#1005",
       "referenceNumber": "REF-2024-001",
       "storeName": "finerworks-dev-store.myshopify.com",
-      "access_token": "shpua_9c16eb994c4401fa6c9d19a95a930795"
+      "access_token": "shpua_your_access_token"
     },
     {
       "orderId": "gid://shopify/Order/6961433379099",
@@ -71,7 +71,7 @@ X-Shopify-Access-Token: <access_token>
 ```json
 {
   "storeName": "finerworks-dev-store.myshopify.com",
-  "access_token": "shpua_9c16eb994c4401fa6c9d19a95a930795",
+  "access_token": "shpua_your_access_token",
   "orders": [
     {
       "orderName": "#1005",
@@ -209,7 +209,7 @@ X-Shopify-Access-Token: <access_token>
 ```bash
 curl -X POST https://your-api-domain.com/shopify/update-order-reference-numbers \
   -H "Content-Type: application/json" \
-  -H "Authorization: Bearer shpua_9c16eb994c4401fa6c9d19a95a930795" \
+  -H "Authorization: Bearer shpua_your_access_token" \
   -d '{
     "storeName": "finerworks-dev-store.myshopify.com",
     "orders": [

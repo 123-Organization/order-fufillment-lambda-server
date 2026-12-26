@@ -5733,7 +5733,7 @@ const deleteShopifyCarrierService = async (req, res) => {
 
 //     const fwPayload = {
 //       orders: [orderPayload],
-//       account_key: "04129d94-10b5-4d85-b584-584d936c8e73"
+//       account_key: "your-account-key"
 //     };
 //     // console.log("fwPayload======>>>>>", fwPayload);
 //     return res.status(200).json( fwPayload );
@@ -6630,7 +6630,7 @@ const fetchOrderById = async ({ shopDomain, accessToken, apiVersion, orderId }) 
 const ACCOUNT_INFO_URL =
   process.env.SHOPIFY_ACCOUNT_INFO_URL || 'https://shopify.finerworks.com/api/account-info';
 
-const ACCOUNT_INFO_SECRET = 'XSiLA7OpH5RdUsljgBD9VaJ1kr6euQz3F4Ny0Iq2tcCEnoYG';
+const ACCOUNT_INFO_SECRET = process.env.SHOPIFY_ACCOUNT_INFO_SECRET;
 
 const fetchAccountInfoByShop = async () => {
   const resp = await axios.post(

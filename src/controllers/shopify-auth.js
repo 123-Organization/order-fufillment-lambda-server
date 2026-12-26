@@ -412,12 +412,6 @@ const handleShopifyDisconnect = async (req, res) => {
       data: null,
     };
 
-    // const disconnectedShopify = {
-    //     name: 'Shopify',
-    //     id: "shpua_21b9a9a7ddd62df22cd585137b03d010",
-    //     data: "{\"shop\":\"finerworks-dev-3.myshopify.com\",\"access_token\":\"shpua_21b9a9a7ddd62df22cd585137b03d010\"}"
-    // };
-
     connections[shopifyIndex] = disconnectedShopify;
 
     await finerworksService.UPDATE_INFO({

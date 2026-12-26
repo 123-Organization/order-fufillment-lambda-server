@@ -12,6 +12,17 @@ const getHeaders = () => {
 };
 
 /**
+ * Headers for the raw query APIs (select/update/insert), which also require the raw query key.
+ * @returns {Object} - The headers object.
+ */
+const getRawQueryHeaders = () => {
+  return {
+    ...getHeaders(),
+    'x-raw-query-key': process.env.FINER_WORKS_RAW_QUERY_KEY
+  };
+};
+
+/**
  * Updates the user information.
  * @param {Object} payload - The payload containing the user information to be updated.
  * @returns {Promise<Object>} - The response data from the API.
@@ -65,7 +76,7 @@ exports.INSERT_QUERY_FINERWORKS = async (payload) => {
   const postData = await axios({
     method: 'POST',
     url: process.env.FINER_WORKS_URL + 'finerworks_insert_query',
-    headers: getHeaders(),
+    headers: getRawQueryHeaders(),
     data: payload
   });
   return postData.data;
@@ -96,7 +107,7 @@ exports.UPDATE_QUERY_FINERWORKS = async (payload) => {
   const postData = await axios({
     method: 'POST',
     url: process.env.FINER_WORKS_URL + 'finerworks_update_query',
-    headers: getHeaders(),
+    headers: getRawQueryHeaders(),
     data: payload
   });
   return postData.data;
@@ -111,7 +122,7 @@ exports.SELECT_QUERY_FINERWORKS = async (payload) => {
   const postData = await axios({
     method: 'POST',
     url: process.env.FINER_WORKS_URL + 'finerworks_select_query',
-    headers: getHeaders(),
+    headers: getRawQueryHeaders(),
     data: payload
   });
   return postData.data;

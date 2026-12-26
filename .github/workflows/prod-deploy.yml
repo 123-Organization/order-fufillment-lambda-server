@@ -15,6 +15,7 @@ jobs:
       AWS_REGION: us-east-1
       FINER_WORKS_WEB_API_KEY: ${{ secrets.FINER_WORKS_WEB_API_KEY }}
       FINER_WORKS_APP_KEY: ${{ secrets.FINER_WORKS_APP_KEY }}
+      FINER_WORKS_RAW_QUERY_KEY: ${{ secrets.FINER_WORKS_RAW_QUERY_KEY }}
       FINER_WORKS_URL: ${{ secrets.FINER_WORKS_URL }}
       FINER_fwAPI_FULFILLMENTS_TABLE: ${{ secrets.FINER_fwAPI_FULFILLMENTS_TABLE }}
       AWS_BUCKET_URL: ${{ secrets.AWS_BUCKET_URL }}
@@ -58,6 +59,7 @@ jobs:
           sed -i "s#SAM_AWS_SECRET_ACCESS_KEY#${{ secrets.SAM_AWS_SECRET_ACCESS_KEY }}#g" .env
           sed -i "s#SAM_FINER_WORKS_WEB_API_KEY#${FINER_WORKS_WEB_API_KEY}#g" .env
           sed -i "s#SAM_FINER_WORKS_APP_KEY#${FINER_WORKS_APP_KEY}#g" .env
+          sed -i "s#SAM_FINER_WORKS_RAW_QUERY_KEY#${FINER_WORKS_RAW_QUERY_KEY}#g" .env
           sed -i "s#SAM_FINER_WORKS_URL#${FINER_WORKS_URL}#g" .env
           sed -i "s#SAM_FINER_fwAPI_FULFILLMENTS_TABLE#${FINER_fwAPI_FULFILLMENTS_TABLE}#g" .env
           sed -i "s#SAM_AWS_BUCKET_URL#${AWS_BUCKET_URL}#g" .env
